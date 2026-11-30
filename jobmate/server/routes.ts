@@ -253,7 +253,7 @@ api.get('/billing/plans', async (_req, res, next) => {
 api.get('/billing/subscription', requireWorkspace, async (req, res, next) => {
   try {
     const { data, error } = await supabaseAdmin.from('subscriptions')
-      .select('status,plan_code,provider,provider_subscription_id,current_period_start,current_period_end,cancel_at_period_end,updated_at')
+      .select('status,plan_code,provider,provider_subscription_id,quantity,current_period_start,current_period_end,cancel_at_period_end,updated_at')
       .eq('workspace_id', req.workspaceId!).order('updated_at', { ascending: false }).limit(1).maybeSingle();
     if (error) throw error;
     res.json({ subscription: data ?? { status: 'free', plan_code: 'free' } });
@@ -264,7 +264,7 @@ api.post('/billing/subscribe', requireWorkspace, requireWorkspaceAdmin, async (r
   try {
     const { planCode } = z.object({ planCode: z.enum(['pro_monthly']) }).parse(req.body);
     const { data: activeSubscription, error: activeSubscriptionError } = await supabaseAdmin.from('subscriptions')
-      .select('provider_subscription_id,status').eq('workspace_id', req.workspaceId!).eq('status','active')
+      .select('provider_subscription_id,status').eq('workspace_id', req.workspaceId!).in('status',['active','authenticated','created','pending'])
       .limit(1).maybeSingle();
     if (activeSubscriptionError) throw activeSubscriptionError;
     if (activeSubscription) return res.status(409).json({ error: 'subscription_already_active', message: 'This workspace already has an active Pro subscription.' });
@@ -311,7 +311,7 @@ webhooks.post('/razorpay', async (req, res, next) => {
     if (supplied.length !== calculated.length || !crypto.timingSafeEqual(supplied, calculated)) return res.status(401).json({ error: 'invalid_webhook_signature' });
     const event = JSON.parse(req.body.toString('utf8')) as {
       event?: string;
-      payload?: { subscription?: { entity?: { id?: string; status?: string; current_start?: number; current_end?: number } } };
+      payload?: { subscription?: { entity?: { id?: string; status?: string; quantity?: number; current_start?: number; current_end?: number } } };
     };
     const { error: insertError } = await supabaseAdmin.from('webhook_events').upsert({
       provider: 'razorpay', event_id: eventId, event_type: event.event ?? 'unknown', payload: event
