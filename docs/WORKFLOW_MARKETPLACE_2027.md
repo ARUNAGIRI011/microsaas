@@ -1,63 +1,70 @@
-# BizMate Workflow Store — 2027 Marketplace MVP
+# BizMate Daily — Free-first Daily Business Utility SaaS
 
 ## Product direction
-Sell practical business automation packages and implementation services. Do not make generative AI calls part of the default customer journey. Workflow execution must be deterministic (webhooks, schedules, rules, templates, CSV/PDF exports). LLM features, if later added, are opt-in, quota-limited, customer-paid, and disclosed.
+Build one practical daily-use application for Indian micro and small businesses. It is not an AI-content generator and not primarily a workflow-template marketplace. Customers should use it every working day to manage customers, sales, bills, expenses, stock, appointments and payment follow-ups.
 
-## Initial target segments
-1. Indian local service businesses: lead capture, missed-lead follow-up, appointment confirmations/reminders, review requests.
-2. Micro and small businesses: quotations, invoices, payment-due reminders, daily sales reports, stock alerts.
-3. E-commerce sellers: new-order notifications, shipment status, low-stock alerts, return/refund case routing.
-4. Coaching centres: enquiry-to-admission pipeline, batch reminders, fee due notifications, attendance follow-up.
-5. Recruiters: candidate intake, deduplication, interview scheduling, status notifications.
+Core operations must work without any LLM, paid inference API, or external AI service. Use deterministic calculations, validation, templates, database queries, scheduled jobs and PDF generation. No AI feature is required for MVP.
 
-These are hypotheses to validate with 10–20 customer interviews and paid pilots, not guaranteed 2027 market forecasts. Recent Indian SMB research points to increased CRM workflow automation, payment-link usage, and WhatsApp communication. Sources: Zoho India SMB growth report (2026); IndiaSMEForum/META digital adoption survey (2024–25); Government of India MSME/ONDC answer (March 2026).
+## Target first customer
+Start with solo operators and small local businesses: repair/service shops, salons, tutors/coaching operators, small retailers, freelancers and home-service providers. Validate one narrow segment before adding industry-specific complexity.
 
-## Revenue model
-- Downloadable workflow kit: ₹299–₹799 (proposed test pricing)
-- Industry bundle: ₹1,499 (proposed)
-- Guided setup: ₹2,999–₹9,999 (quoted after scope)
-- Maintenance: ₹499–₹1,999/month (SLA/hosting/support scope dependent)
+## MVP modules
+1. Customer book: name, phone, email (optional), notes, interaction history.
+2. Products/services: item catalogue, price, tax configuration entered by the business, SKU (optional).
+3. Quotes and invoices: sequential invoice numbers, line calculations, discounts, tax lines, paid/partial/unpaid status, PDF export and print.
+4. Daily cashbook: income, expenses, categories, payment method, opening/closing cash and daily summary.
+5. Payment follow-up: due-date list, manual click-to-copy WhatsApp/SMS/email reminder text. Do not automate outbound WhatsApp without an approved provider and consent.
+6. Inventory: stock-in/out, low-stock threshold, stock movement history.
+7. Appointments/tasks: calendar, status, due reminders in-app.
+8. Reports: daily sales, expenses, gross margin estimate, unpaid invoices, top items, low stock; CSV/PDF export.
+9. Backup/export: customer can export their own data in CSV/PDF; provide documented backup and restore path.
 
-Gross sales are not net income. Deduct Razorpay fees, GST/taxes where applicable, hosting, WhatsApp/SMS/email provider charges, refunds and support time.
+## Pricing hypothesis (test, not validated market pricing)
+- Free: single business, limited records or monthly invoice count, core customer book, quotes/invoices, cashbook, manual exports.
+- Plus: ₹149–₹299/month, higher limits, inventory, recurring reminders, reports, multiple devices and scheduled backups.
+- Pro: ₹499–₹999/month, multiple staff, role permissions, multiple branches, audit history and advanced exports.
+- Setup/data-import service: one-time fee only when customers request assistance.
+Do not lock customer data or basic exports behind payment. Clearly disclose limits and cancellation terms. Test willingness to pay with real local businesses before finalizing prices.
 
-## Included MVP catalogue
-- Lead-to-CRM starter workflow
-- Quote / invoice and due-payment reminders (invoice calculation must use customer-supplied tax rules; do not advertise tax compliance without CA validation)
-- Appointment booking and reminders
-- E-commerce order and inventory alerts
-- Coaching enquiry and fee follow-up
-- Recruitment intake and interview scheduling
+## Zero-LLM / low-cost architecture
+- Frontend: existing React + Vite application.
+- API: existing Express + TypeScript backend.
+- Database: Supabase PostgreSQL with tenant isolation and Row Level Security.
+- Authentication: Supabase Auth; do not use demo `x-user-id` headers as customer authorization.
+- PDF: browser print styles or a deterministic server-side PDF library.
+- Reports: SQL aggregation and TypeScript calculations.
+- Reminders: in-app notifications and scheduled database jobs; email via Resend only when configured and only for transactional events.
+- Payments: Razorpay only for paid plan upgrades, after robust order persistence and server verification.
+- Hosting: existing Vercel project if compatible with the backend runtime; validate background jobs and persistent storage constraints.
+- No LLM calls for signup, CRUD, invoice generation, calculations, reminders, reports, exports, payment or email.
+- Avoid per-message/per-run paid integrations in the free tier. Prefer manual share links and customer-owned channels initially.
 
-Each purchased kit should contain: workflow JSON or source files where licensing permits, README setup guide, environment-variable template without credentials, sample input/output, test checklist, troubleshooting guide, data-handling note, dependency/license inventory, version, changelog and support scope.
+## Data model requirements
+Tenant/business, membership, customer, product_service, invoice, invoice_line, payment, expense, stock_movement, appointment, reminder, subscription, audit_event. Every tenant-owned row must carry tenant_id. Enforce RLS and test cross-tenant isolation. Store money as integer paise or exact decimal, never binary floating point. Invoice numbering must be concurrency-safe and unique per business/financial period.
 
-## Low-token / low-cost principles
-- No LLM call for catalogue browsing, checkout, provisioning, file delivery, receipts, reminders, calculations or reports.
-- Use static product metadata and pre-generated workflow packages.
-- Use code-based transformations and validation.
-- Prefer self-hostable permissively licensed components (e.g. Node.js/TypeScript, PostgreSQL, n8n alternatives under permissive licenses, or customer-owned tools).
-- Any AI feature must be off by default; add explicit enablement, cost ceiling, usage meter, fallback and no silent model switch.
-- Do not bundle or resell a runtime without reviewing its license. n8n's Sustainable Use License allows service delivery where the provider builds/runs workflows for clients without client editor access; customer self-service configuration, hosted access and white-labeling may require an n8n commercial license. Verify the applicable license before use.
+## Security and operational requirements
+- Server-side authorization on every tenant resource; RLS as defense in depth.
+- Validate inputs and enforce ownership for all read/write/export operations.
+- Rate limit auth, exports and public endpoints; protect against IDOR and mass assignment.
+- Keep Razorpay keys, Supabase service role key and Resend API key server-only.
+- Payment status must be derived from verified Razorpay API/webhook events, not client redirects.
+- Idempotent payment/webhook processing and durable event audit.
+- Email delivery failures must not undo successful payments; retry and show operator status.
+- Privacy notice, data retention/deletion, export, refund policy and support contact before launch.
+- Tax/GST calculations must be configurable and reviewed by a qualified Indian tax professional; do not claim GST compliance without validation.
 
-## Payment and delivery requirements
-- Create Razorpay orders server-side using server-side secret.
-- Persist order and product/order line items in durable database (not process memory).
-- Validate Razorpay payment signature with constant-time comparison.
-- Confirm captured/paid state with Razorpay API or signed webhook; do not rely only on browser callback.
-- Verify webhook signature against raw request body.
-- Idempotently mark order paid and issue one entitlement/download token.
-- Send Resend transactional email only after verified paid state; email contains order summary and secure, expiring download link.
-- Use Resend verified sender domain. Never send secrets to browser or commit them.
-- Log failure and support manual fulfilment; never mark paid based only on client redirect.
-- Include terms, privacy, refund/cancellation, support contact, seller legal details and GST/tax fields after operator validation.
+## Launch sequence
+1. Interview 10 small businesses in one segment and observe their current billing/cashbook workflow.
+2. Build the free core: customer book, items/services, quotes/invoices, cashbook and PDF/CSV export.
+3. Pilot with 3–5 businesses; observe daily use and record feature requests.
+4. Add inventory and payment follow-up based on actual usage.
+5. Add paid tiers only after users repeatedly use the free product and identify a limit they will pay to remove.
+6. Implement Razorpay subscriptions, receipts and cancellation handling.
+7. Verify Resend sender domain before sending customer emails. Current connected Resend account check returned no verified domains, so production sender setup is pending.
+8. Security-test tenant isolation, invoice concurrency, backup/restore, payment replay, email retry and data export before public launch.
 
-## Before production
-1. Replace current in-memory payment persistence with Supabase/Postgres durable order + entitlement tables and RLS.
-2. Revisit current demo legacy identity headers; do not use `x-user-id` for public customer authorization.
-3. Implement server-side verified payment and signed webhook path for one-time product purchases, separate from current subscriptions.
-4. Build signed download endpoint with single-use/expiry controls or authenticated object storage.
-5. Add tests: forged signature, wrong amount/currency, unknown order, duplicate webhook, repeated verify, email provider outage, expired download, cross-user access.
-6. Configure Razorpay TEST credentials, Resend API key and verified sender domain in Vercel environment variables. Resend account was checked during implementation and returned no verified domains; real customer emails therefore remain blocked until a domain is verified.
-7. Deploy Preview and run test-mode purchases. Switch to Live only after legal, security, tax and operational checks.
+## Success metrics
+Activation: first customer + first invoice created. Weekly active businesses. Invoices per active business. Cashbook entries per week. 4-week retention. Free-to-paid conversion. Support minutes per account. Gross margin after hosting, payment fees, email, tax, refunds and support. Do not treat registrations as product-market fit.
 
-## Success validation
-Interview 10 target customers; show one working demo; seek 3 paid pilots before building more catalogue categories. Measure lead response time, no-show rate, overdue-payment recovery, stockout incidents or admin hours saved. Stop or revise a workflow if a buyer will not pay for its measured outcome.
+## Out of scope for MVP
+LLM/chatbot/content generation, AI agents, paid image/video generation, customer-facing n8n editor, complex accounting/tax filing, automated WhatsApp messaging, payroll, banking integrations and multi-country tax handling.
