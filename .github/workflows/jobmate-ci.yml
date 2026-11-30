@@ -1,0 +1,28 @@
+name: JobMate CI
+
+on:
+  pull_request:
+    paths:
+      - 'jobmate/**'
+      - '.github/workflows/jobmate-ci.yml'
+  push:
+    branches:
+      - feat/jobmate-fullstack-saas
+    paths:
+      - 'jobmate/**'
+      - '.github/workflows/jobmate-ci.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: jobmate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run build
