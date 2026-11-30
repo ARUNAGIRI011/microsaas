@@ -70,7 +70,7 @@ create table if not exists public.subscription_plans (
 insert into public.subscription_plans (code,name,amount_paise,currency,billing_interval,features)
 values
  ('free','Free',0,'INR','none','{"resume_versions":1,"applications":30,"job_match":true,"csv_export":true,"file_upload":false}'::jsonb),
- ('pro_monthly','JobMate Pro',19900,'INR','month','{"resume_versions":10,"applications":-1,"job_match":true,"csv_export":true,"file_upload":true,"career_insights":true}'::jsonb)
+ ('pro_monthly','JobMate Pro',19900,'INR','month','{"resume_versions":10,"applications":-1,"job_match":true,"csv_export":true ,"file_upload":false,"career_insights":true}'::jsonb)
 on conflict (code) do update set name=excluded.name,amount_paise=excluded.amount_paise,billing_interval=excluded.billing_interval,features=excluded.features;
 
 create table if not exists public.subscriptions (
@@ -135,10 +135,10 @@ create policy "members see own membership" on public.workspace_members for selec
 
 drop policy if exists "workspace member reads workspace" on public.workspaces;
 create policy "workspace member reads workspace" on public.workspaces for select to authenticated
-using (exists (select 1 from public.workspace_members m where m.workspace_id = id and m.user_id = (select auth.uid())));
+using (exists (select 1 from public.workspace_members m where m.workspace_id = workspaces.id and m.user_id = (select auth.uid())));
 drop policy if exists "workspace owner updates workspace" on public.workspaces;
 create policy "workspace owner updates workspace" on public.workspaces for update to authenticated
-using (exists (select 1 from public.workspace_members m where m.workspace_id = id and m.user_id = (select auth.uid()) and m.role in ('owner','admin')))
+using (exists (select 1 from public.workspace_members m where m.workspace_id = workspaces.id and m.user_id = (select auth.uid()) and m.role in ('owner','admin')))
 with check (exists (select 1 from public.workspace_members m where m.workspace_id = id and m.user_id = (select auth.uid()) and m.role in ('owner','admin')));
 
 drop policy if exists "resume member select" on public.resumes;
