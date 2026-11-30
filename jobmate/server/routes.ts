@@ -1,0 +1,249 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import crypto from 'node:crypto';
+import { supabaseAdmin } from './supabase.js';
+import { requireAuth, requireWorkspace, requireWorkspaceAdmin } from './middleware.js';
+
+export const api = Router();
+const resumeSchema = z.object({
+  name: z.string().max(160).default(''), email: z.string().max(254).default(''),
+  phone: z.string().max(40).default(''), city: z.string().max(120).default(''),
+  headline: z.string().max(220).default(''), summary: z.string().max(5000).default(''),
+  skills: z.string().max(5000).default(''), experience: z.string().max(12000).default(''),
+  education: z.string().max(5000).default(''), projects: z.string().max(8000).default(''),
+  certifications: z.string().max(4000).default('')
+});
+const applicationSchema = z.object({
+  company: z.string().trim().min(1).max(180), role: z.string().trim().min(1).max(180),
+  location: z.string().max(180).optional().default(''), source: z.string().max(80).optional().default('Other'),
+  url: z.string().url().max(2048).or(z.literal('')).optional().default(''),
+  followUp: z.string().date().or(z.literal('')).optional().default(''),
+  notes: z.string().max(5000).optional().default('')
+});
+const stageSchema = z.enum(['Saved','Preparing','Applied','Assessment','Interview','Offer','Rejected','Withdrawn']);
+const today = () => new Date().toISOString().slice(0, 10);
+
+api.use(requireAuth);
+
+api.post('/bootstrap', async (req, res, next) => {
+  try {
+    const user = req.user!;
+    const { data: membership, error: membershipError } = await supabaseAdmin.from('workspace_members')
+      .select('workspace_id, role, workspaces(id,name,slug,workspace_type)')
+      .eq('user_id', user.id).order('created_at', { ascending: true }).limit(1).maybeSingle();
+    if (membershipError) throw membershipError;
+    let selected = membership;
+    if (!selected) {
+      const suffix = user.id.replaceAll('-', '').slice(0, 8);
+      const { data: workspace, error: workspaceError } = await supabaseAdmin.from('workspaces')
+        .insert({ name: 'My JobMate Workspace', slug: 'jobmate-' + suffix, workspace_type: 'personal', created_by: user.id })
+        .select('id,name,slug,workspace_type').single();
+      if (workspaceError) throw workspaceError;
+      const { data: newMembership, error: memberError } = await supabaseAdmin.from('workspace_members')
+        .insert({ workspace_id: workspace.id, user_id: user.id, role: 'owner' }).select('workspace_id,role').single();
+      if (memberError) throw memberError;
+      selected = { ...newMembership, workspaces: workspace } as typeof membership;
+    }
+    const { error: profileError } = await supabaseAdmin.from('profiles').upsert({
+      user_id: user.id, email: user.email ?? null, updated_at: new Date().toISOString()
+    }, { onConflict: 'user_id' });
+    if (profileError) throw profileError;
+    res.json({ user: { id: user.id, email: user.email }, workspace: selected?.workspaces, role: selected?.role });
+  } catch (error) { next(error); }
+});
+
+api.get('/workspaces', async (req, res, next) => {
+  try {
+    const { data, error } = await supabaseAdmin.from('workspace_members')
+      .select('role,workspaces(id,name,slug,workspace_type)').eq('user_id', req.user!.id).order('created_at');
+    if (error) throw error;
+    res.json({ workspaces: (data ?? []).map(row => ({ ...row.workspaces, role: row.role })) });
+  } catch (error) { next(error); }
+});
+
+api.post('/workspaces', async (req, res, next) => {
+  try {
+    const body = z.object({ name: z.string().trim().min(2).max(100), workspaceType: z.enum(['personal','career_center']).default('career_center') }).parse(req.body);
+    const { data: workspace, error } = await supabaseAdmin.from('workspaces')
+      .insert({ name: body.name, slug: 'jm-' + crypto.randomUUID().slice(0, 8), workspace_type: body.workspaceType, created_by: req.user!.id })
+      .select('id,name,slug,workspace_type').single();
+    if (error) throw error;
+    const { error: memberError } = await supabaseAdmin.from('workspace_members')
+      .insert({ workspace_id: workspace.id, user_id: req.user!.id, role: 'owner' });
+    if (memberError) throw memberError;
+    res.status(201).json({ workspace: { ...workspace, role: 'owner' } });
+  } catch (error) { next(error); }
+});
+
+api.get('/resume', requireWorkspace, async (req, res, next) => {
+  try {
+    const { data, error } = await supabaseAdmin.from('resumes').select('id,title,content,updated_at')
+      .eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id)
+      .order('updated_at', { ascending: false }).limit(1).maybeSingle();
+    if (error) throw error;
+    res.json({ resume: data?.content ?? null, resumeId: data?.id ?? null, updatedAt: data?.updated_at ?? null });
+  } catch (error) { next(error); }
+});
+
+api.put('/resume', requireWorkspace, async (req, res, next) => {
+  try {
+    const content = resumeSchema.parse(req.body);
+    const { data: existing, error: readError } = await supabaseAdmin.from('resumes').select('id')
+      .eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id).limit(1).maybeSingle();
+    if (readError) throw readError;
+    const payload = { workspace_id: req.workspaceId!, user_id: req.user!.id, title: content.name || 'My Resume', content, updated_at: new Date().toISOString() };
+    const result = existing
+      ? await supabaseAdmin.from('resumes').update(payload).eq('id', existing.id).select('id,content,updated_at').single()
+      : await supabaseAdmin.from('resumes').insert(payload).select('id,content,updated_at').single();
+    if (result.error) throw result.error;
+    res.json({ resume: result.data.content, resumeId: result.data.id, updatedAt: result.data.updated_at });
+  } catch (error) { next(error); }
+});
+
+api.get('/applications', requireWorkspace, async (req, res, next) => {
+  try {
+    const { data, error } = await supabaseAdmin.from('job_applications')
+      .select('id,company,role,location,source,url,stage,applied_at,follow_up,notes,created_at')
+      .eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id).order('created_at', { ascending: false });
+    if (error) throw error;
+    res.json({ applications: (data ?? []).map(row => ({
+      id: row.id, company: row.company, role: row.role, location: row.location ?? '',
+      source: row.source ?? 'Other', url: row.url ?? '', stage: row.stage,
+      appliedAt: row.applied_at, followUp: row.follow_up ?? '', notes: row.notes ?? ''
+    })) });
+  } catch (error) { next(error); }
+});
+
+api.post('/applications', requireWorkspace, async (req, res, next) => {
+  try {
+    const body = applicationSchema.parse(req.body);
+    const { data, error } = await supabaseAdmin.from('job_applications').insert({
+      workspace_id: req.workspaceId!, user_id: req.user!.id, company: body.company, role: body.role,
+      location: body.location, source: body.source, url: body.url, stage: 'Saved',
+      applied_at: today(), follow_up: body.followUp || null, notes: body.notes
+    }).select('id,company,role,location,source,url,stage,applied_at,follow_up,notes').single();
+    if (error) throw error;
+    res.status(201).json({ application: {
+      id: data.id, company: data.company, role: data.role, location: data.location ?? '',
+      source: data.source ?? 'Other', url: data.url ?? '', stage: data.stage,
+      appliedAt: data.applied_at, followUp: data.follow_up ?? '', notes: data.notes ?? ''
+    } });
+  } catch (error) { next(error); }
+});
+
+api.patch('/applications/:id', requireWorkspace, async (req, res, next) => {
+  try {
+    const body = z.object({ stage: stageSchema.optional(), followUp: z.string().date().or(z.literal('')).optional(), notes: z.string().max(5000).optional() }).strict().parse(req.body);
+    const patch: Record<string, unknown> = {};
+    if (body.stage) patch.stage = body.stage;
+    if (body.followUp !== undefined) patch.follow_up = body.followUp || null;
+    if (body.notes !== undefined) patch.notes = body.notes;
+    const { data, error } = await supabaseAdmin.from('job_applications').update(patch)
+      .eq('id', req.params.id).eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id).select('id').maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: 'application_not_found' });
+    res.json({ updated: true });
+  } catch (error) { next(error); }
+});
+
+api.delete('/applications/:id', requireWorkspace, async (req, res, next) => {
+  try {
+    const { data, error } = await supabaseAdmin.from('job_applications').delete()
+      .eq('id', req.params.id).eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id).select('id').maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: 'application_not_found' });
+    res.json({ deleted: true });
+  } catch (error) { next(error); }
+});
+
+api.get('/billing/plans', async (_req, res, next) => {
+  try {
+    const { data, error } = await supabaseAdmin.from('subscription_plans')
+      .select('code,name,amount_paise,currency,billing_interval,features').eq('active', true).order('amount_paise');
+    if (error) throw error;
+    res.json({ plans: data ?? [] });
+  } catch (error) { next(error); }
+});
+
+api.get('/billing/subscription', requireWorkspace, async (req, res, next) => {
+  try {
+    const { data, error } = await supabaseAdmin.from('subscriptions')
+      .select('status,plan_code,provider,provider_subscription_id,current_period_start,current_period_end,cancel_at_period_end,updated_at')
+      .eq('workspace_id', req.workspaceId!).order('updated_at', { ascending: false }).limit(1).maybeSingle();
+    if (error) throw error;
+    res.json({ subscription: data ?? { status: 'free', plan_code: 'free' } });
+  } catch (error) { next(error); }
+});
+
+api.post('/billing/subscribe', requireWorkspace, requireWorkspaceAdmin, async (req, res, next) => {
+  try {
+    const { planCode } = z.object({ planCode: z.enum(['pro_monthly']) }).parse(req.body);
+    const keyId = process.env.RAZORPAY_KEY_ID;
+    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+    const razorpayPlanId = process.env.RAZORPAY_PRO_MONTHLY_PLAN_ID;
+    if (!keyId || !keySecret || !razorpayPlanId) {
+      return res.status(503).json({ error: 'billing_not_configured', message: 'Razorpay keys and the ₹199 monthly plan ID must be configured on the API server.' });
+    }
+    const auth = Buffer.from(keyId + ':' + keySecret).toString('base64');
+    const response = await fetch('https://api.razorpay.com/v1/subscriptions', {
+      method: 'POST',
+      headers: { authorization: 'Basic ' + auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ plan_id: razorpayPlanId, total_count: 120, quantity: 1, customer_notify: true,
+        notes: { workspace_id: req.workspaceId!, user_id: req.user!.id, plan_code: planCode } })
+    });
+    const payload = await response.json() as { id?: string; short_url?: string; status?: string; error?: { description?: string } };
+    if (!response.ok || !payload.id || !payload.short_url) {
+      return res.status(502).json({ error: 'razorpay_subscription_create_failed', message: payload.error?.description ?? 'Razorpay did not return a subscription link.' });
+    }
+    const { error } = await supabaseAdmin.from('subscriptions').upsert({
+      workspace_id: req.workspaceId!, plan_code: planCode, provider: 'razorpay',
+      provider_subscription_id: payload.id, status: payload.status ?? 'created',
+      cancel_at_period_end: false, updated_at: new Date().toISOString()
+    }, { onConflict: 'provider_subscription_id' });
+    if (error) throw error;
+    res.status(201).json({ subscriptionId: payload.id, checkoutUrl: payload.short_url, keyId });
+  } catch (error) { next(error); }
+});
+
+api.post('/webhooks/razorpay', async (req, res, next) => {
+  try {
+    const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    const signature = req.header('x-razorpay-signature') || '';
+    const eventId = req.header('x-razorpay-event-id') || '';
+    if (!secret || !signature || !eventId || !Buffer.isBuffer(req.body)) return res.status(400).json({ error: 'invalid_webhook_headers' });
+    const expected = crypto.createHmac('sha256', secret).update(req.body).digest('hex');
+    const supplied = Buffer.from(signature, 'utf8');
+    const calculated = Buffer.from(expected, 'utf8');
+    if (supplied.length !== calculated.length || !crypto.timingSafeEqual(supplied, calculated)) return res.status(401).json({ error: 'invalid_webhook_signature' });
+    const event = JSON.parse(req.body.toString('utf8')) as {
+      event?: string;
+      payload?: { subscription?: { entity?: { id?: string; status?: string; current_start?: number; current_end?: number } } };
+    };
+    const { error: insertError } = await supabaseAdmin.from('webhook_events').insert({
+      provider: 'razorpay', event_id: eventId, event_type: event.event ?? 'unknown', payload: event
+    });
+    if (insertError && insertError.code === '23505') return res.status(200).json({ received: true, duplicate: true });
+    if (insertError) throw insertError;
+    const subscription = event.payload?.subscription?.entity;
+    if (subscription?.id) {
+      const statusMap: Record<string,string> = {
+        'subscription.activated': 'active', 'subscription.charged': 'active',
+        'subscription.authenticated': 'authenticated', 'subscription.pending': 'pending',
+        'subscription.halted': 'halted', 'subscription.cancelled': 'cancelled',
+        'subscription.completed': 'completed', 'subscription.paused': 'paused', 'subscription.resumed': 'active'
+      };
+      const status = statusMap[event.event ?? ''] ?? subscription.status;
+      if (status) {
+        const { error } = await supabaseAdmin.from('subscriptions').update({
+          status,
+          current_period_start: subscription.current_start ? new Date(subscription.current_start * 1000).toISOString() : null,
+          current_period_end: subscription.current_end ? new Date(subscription.current_end * 1000).toISOString() : null,
+          updated_at: new Date().toISOString()
+        }).eq('provider_subscription_id', subscription.id);
+        if (error) throw error;
+      }
+    }
+    await supabaseAdmin.from('webhook_events').update({ processed_at: new Date().toISOString() }).eq('provider','razorpay').eq('event_id',eventId);
+    res.json({ received: true });
+  } catch (error) { next(error); }
+});
