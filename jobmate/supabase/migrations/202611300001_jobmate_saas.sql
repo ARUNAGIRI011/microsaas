@@ -39,7 +39,7 @@ create table if not exists public.resumes (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-create index if not exists resumes_tenant_user_idx on public.resumes(workspace_id,user_id);
+create unique index if not exists resumes_workspace_user_unique on public.resumes(workspace_id,user_id);
 
 create table if not exists public.job_applications (
   id uuid primary key default gen_random_uuid(),
