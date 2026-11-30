@@ -450,11 +450,11 @@ webhooks.post('/razorpay', async (req, res, next) => {
     if (subscription?.id) {
       const status = mapRazorpaySubscriptionStatus(event.event ?? '', subscription.status);
       const { data: current, error: currentError } = await supabaseAdmin.from('subscriptions')
-        .select('id,last_provider_event_at').eq('provider_subscription_id', subscription.id).maybeSingle();
+        .select('id,status,last_provider_event_at').eq('provider_subscription_id', subscription.id).maybeSingle();
       if (currentError) throw currentError;
       if (!current) throw new Error('Subscription webhook references an unknown JobMate subscription.');
 
-      if (status && shouldApplyRazorpayEvent(current.last_provider_event_at, event.created_at)) {
+      if (status && shouldApplyRazorpayEvent(current.last_provider_event_at, current.status, event.created_at, status)) {
         const { error } = await supabaseAdmin.from('subscriptions').update({
           status,
           quantity: subscription.quantity ?? 1,
