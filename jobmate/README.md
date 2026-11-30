@@ -39,6 +39,7 @@ See .env.example. VITE_ variables are browser-visible; only the Supabase publish
 - Resume content autosaves to Supabase PostgreSQL.
 - Job applications are created, listed, updated and deleted through the Node API.
 - Free plan enforces a 30-application cap per workspace/user.
+- Pro-only private PDF/DOC/DOCX upload, 15 MB cap, signed 60-second download URLs and delete.
 - ₹199/month Pro plan checkout link creation through Razorpay Subscriptions.
 - Razorpay webhook signature validation, event-id deduplication and subscription-state synchronization.
 - Plan & billing UI, basic resume checklist, keyword comparison, print-to-PDF and CSV export.
