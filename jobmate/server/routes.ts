@@ -49,7 +49,7 @@ api.post('/bootstrap', async (req, res, next) => {
       user_id: user.id, email: user.email ?? null, updated_at: new Date().toISOString()
     }, { onConflict: 'user_id' });
     if (profileError) throw profileError;
-    res.json({ user: { id: user.id, email: user.email }, workspace: selected?.workspaces, role: selected?.role });
+    res.json({ user: { id: user.id, email: user.email }, workspace: { ...selected?.workspaces, role: selected?.role }, role: selected?.role });
   } catch (error) { next(error); }
 });
 
@@ -89,13 +89,9 @@ api.get('/resume', requireWorkspace, async (req, res, next) => {
 api.put('/resume', requireWorkspace, async (req, res, next) => {
   try {
     const content = resumeSchema.parse(req.body);
-    const { data: existing, error: readError } = await supabaseAdmin.from('resumes').select('id')
-      .eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id).limit(1).maybeSingle();
-    if (readError) throw readError;
     const payload = { workspace_id: req.workspaceId!, user_id: req.user!.id, title: content.name || 'My Resume', content, updated_at: new Date().toISOString() };
-    const result = existing
-      ? await supabaseAdmin.from('resumes').update(payload).eq('id', existing.id).select('id,content,updated_at').single()
-      : await supabaseAdmin.from('resumes').insert(payload).select('id,content,updated_at').single();
+    const result = await supabaseAdmin.from('resumes').upsert(payload, { onConflict: 'workspace_id,user_id' })
+      .select('id,content,updated_at').single();
     if (result.error) throw result.error;
     res.json({ resume: result.data.content, resumeId: result.data.id, updatedAt: result.data.updated_at });
   } catch (error) { next(error); }
