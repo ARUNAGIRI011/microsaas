@@ -25,7 +25,7 @@ India-first job-search SaaS for individual job seekers, with optional career-cen
    npm install
    npm run dev
 
-Vite runs on port 5173 and proxies /api to the Node API on port 4000. Run npm run typecheck and npm run build before deploying.
+Vite runs on port 5173 and proxies /api to the Node API on port 4000. Run npm run typecheck and npm run build before deploying. The repository root TypeScript configuration excludes this standalone project; JobMate has its own frontend and Node API typecheck configurations.
 
 ## Environment
 
