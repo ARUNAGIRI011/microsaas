@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import crypto from 'node:crypto';
+import { mapRazorpaySubscriptionStatus, shouldApplyRazorpayEvent, verifyRazorpayWebhook } from './billing.js';
 import multer from 'multer';
 import { supabaseAdmin } from './supabase.js';
 import { requireAuth, requireWorkspace, requireWorkspaceAdmin } from './middleware.js';
@@ -345,7 +346,7 @@ api.post('/billing/subscribe', requireWorkspace, requireWorkspaceAdmin, async (r
   try {
     const { planCode } = z.object({ planCode: z.enum(['pro_monthly']) }).parse(req.body);
     const { data: activeSubscription, error: activeSubscriptionError } = await supabaseAdmin.from('subscriptions')
-      .select('provider_subscription_id,status').eq('workspace_id', req.workspaceId!).in('status',['active','authenticated','created','pending'])
+      .select('provider_subscription_id,status').eq('workspace_id', req.workspaceId!).in('status',['active','authenticated','created','pending','halted'])
       .limit(1).maybeSingle();
     if (activeSubscriptionError) throw activeSubscriptionError;
     if (activeSubscription) return res.status(409).json({ error: 'subscription_already_active', message: 'This workspace already has an active Pro subscription.' });
@@ -380,49 +381,97 @@ api.post('/billing/subscribe', requireWorkspace, requireWorkspaceAdmin, async (r
   } catch (error) { next(error); }
 });
 
+api.post('/billing/cancel', requireWorkspace, requireWorkspaceAdmin, async (req, res, next) => {
+  try {
+    const { cancelAtCycleEnd } = z.object({ cancelAtCycleEnd: z.boolean().default(true) }).parse(req.body);
+    const keyId = process.env.RAZORPAY_KEY_ID;
+    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+    if (!keyId || !keySecret) return res.status(503).json({ error: 'billing_not_configured' });
+
+    const { data: subscription, error: readError } = await supabaseAdmin.from('subscriptions')
+      .select('provider_subscription_id,status').eq('workspace_id', req.workspaceId!)
+      .order('updated_at', { ascending: false }).limit(1).maybeSingle();
+    if (readError) throw readError;
+    if (!subscription?.provider_subscription_id) return res.status(404).json({ error: 'subscription_not_found' });
+    if (!['active','authenticated','created','pending','halted'].includes(subscription.status)) {
+      return res.status(409).json({ error: 'subscription_not_cancellable', status: subscription.status });
+    }
+
+    const auth = Buffer.from(keyId + ':' + keySecret).toString('base64');
+    const response = await fetch('https://api.razorpay.com/v1/subscriptions/' + encodeURIComponent(subscription.provider_subscription_id) + '/cancel', {
+      method: 'POST',
+      headers: { authorization: 'Basic ' + auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ cancel_at_cycle_end: cancelAtCycleEnd ? 1 : 0 })
+    });
+    const payload = await response.json() as { status?: string; error?: { description?: string } };
+    if (!response.ok) return res.status(502).json({ error: 'razorpay_cancel_failed', message: payload.error?.description ?? 'Razorpay could not cancel this subscription.' });
+
+    const nextStatus = !cancelAtCycleEnd && payload.status ? payload.status : subscription.status;
+    const { error: updateError } = await supabaseAdmin.from('subscriptions').update({
+      status: nextStatus,
+      cancel_at_period_end: cancelAtCycleEnd,
+      updated_at: new Date().toISOString()
+    }).eq('provider_subscription_id', subscription.provider_subscription_id);
+    if (updateError) throw updateError;
+    res.json({ cancelled: true, cancelAtCycleEnd, status: nextStatus });
+  } catch (error) { next(error); }
+});
+
 webhooks.post('/razorpay', async (req, res, next) => {
   try {
     const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
     const signature = req.header('x-razorpay-signature') || '';
     const eventId = req.header('x-razorpay-event-id') || '';
     if (!secret || !signature || !eventId || !Buffer.isBuffer(req.body)) return res.status(400).json({ error: 'invalid_webhook_headers' });
-    const expected = crypto.createHmac('sha256', secret).update(req.body).digest('hex');
-    const supplied = Buffer.from(signature, 'utf8');
-    const calculated = Buffer.from(expected, 'utf8');
-    if (supplied.length !== calculated.length || !crypto.timingSafeEqual(supplied, calculated)) return res.status(401).json({ error: 'invalid_webhook_signature' });
-    const event = JSON.parse(req.body.toString('utf8')) as {
+    if (!verifyRazorpayWebhook(req.body, signature, secret)) return res.status(401).json({ error: 'invalid_webhook_signature' });
+
+    let event: {
       event?: string;
+      created_at?: number;
       payload?: { subscription?: { entity?: { id?: string; status?: string; quantity?: number; current_start?: number; current_end?: number } } };
     };
+    try {
+      event = JSON.parse(req.body.toString('utf8')) as typeof event;
+    } catch {
+      return res.status(400).json({ error: 'invalid_webhook_json' });
+    }
+
     const { error: insertError } = await supabaseAdmin.from('webhook_events').upsert({
       provider: 'razorpay', event_id: eventId, event_type: event.event ?? 'unknown', payload: event
     }, { onConflict: 'provider,event_id', ignoreDuplicates: true });
     if (insertError) throw insertError;
+
     const { data: existingEvent, error: eventReadError } = await supabaseAdmin.from('webhook_events')
       .select('processed_at').eq('provider','razorpay').eq('event_id',eventId).single();
     if (eventReadError) throw eventReadError;
     if (existingEvent.processed_at) return res.status(200).json({ received: true, duplicate: true });
+
     const subscription = event.payload?.subscription?.entity;
     if (subscription?.id) {
-      const statusMap: Record<string,string> = {
-        'subscription.activated': 'active', 'subscription.charged': 'active',
-        'subscription.authenticated': 'authenticated', 'subscription.pending': 'pending',
-        'subscription.halted': 'halted', 'subscription.cancelled': 'cancelled',
-        'subscription.completed': 'completed', 'subscription.paused': 'paused', 'subscription.resumed': 'active'
-      };
-      const status = statusMap[event.event ?? ''] ?? subscription.status;
-      if (status) {
+      const status = mapRazorpaySubscriptionStatus(event.event ?? '', subscription.status);
+      const { data: current, error: currentError } = await supabaseAdmin.from('subscriptions')
+        .select('id,status,last_provider_event_at').eq('provider_subscription_id', subscription.id).maybeSingle();
+      if (currentError) throw currentError;
+      if (!current) throw new Error('Subscription webhook references an unknown JobMate subscription.');
+
+      if (status && shouldApplyRazorpayEvent(current.last_provider_event_at, current.status, event.created_at, status)) {
         const { error } = await supabaseAdmin.from('subscriptions').update({
           status,
           quantity: subscription.quantity ?? 1,
           current_period_start: subscription.current_start ? new Date(subscription.current_start * 1000).toISOString() : null,
           current_period_end: subscription.current_end ? new Date(subscription.current_end * 1000).toISOString() : null,
+          last_provider_event_at: event.created_at ? new Date(event.created_at * 1000).toISOString() : current.last_provider_event_at,
+          cancel_at_period_end: status === 'cancelled' ? false : undefined,
           updated_at: new Date().toISOString()
         }).eq('provider_subscription_id', subscription.id);
         if (error) throw error;
       }
     }
-    await supabaseAdmin.from('webhook_events').update({ processed_at: new Date().toISOString() }).eq('provider','razorpay').eq('event_id',eventId);
+
+    const { error: processedError } = await supabaseAdmin.from('webhook_events').update({
+      processed_at: new Date().toISOString()
+    }).eq('provider','razorpay').eq('event_id',eventId);
+    if (processedError) throw processedError;
     res.json({ received: true });
   } catch (error) { next(error); }
 });
