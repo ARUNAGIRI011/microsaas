@@ -67,10 +67,16 @@ api.post('/bootstrap', async (req, res, next) => {
 
 api.get('/workspaces', async (req, res, next) => {
   try {
-    const { data, error } = await supabaseAdmin.from('workspace_members')
-      .select('role,workspaces(id,name,slug,workspace_type)').eq('user_id', req.user!.id).order('created_at');
-    if (error) throw error;
-    res.json({ workspaces: (data ?? []).map(row => ({ ...row.workspaces, role: row.role })) });
+    const { data: memberships, error: membershipError } = await supabaseAdmin.from('workspace_members')
+      .select('workspace_id,role').eq('user_id', req.user!.id).order('created_at');
+    if (membershipError) throw membershipError;
+    const workspaceIds = (memberships ?? []).map(row => row.workspace_id);
+    const { data: workspaceRows, error: workspaceError } = workspaceIds.length
+      ? await supabaseAdmin.from('workspaces').select('id,name,slug,workspace_type').in('id', workspaceIds)
+      : { data: [], error: null };
+    if (workspaceError) throw workspaceError;
+    const workspaceMap = new Map((workspaceRows ?? []).map(row => [row.id, row]));
+    res.json({ workspaces: (memberships ?? []).map(row => ({ ...workspaceMap.get(row.workspace_id), role: row.role })) });
   } catch (error) { next(error); }
 });
 
