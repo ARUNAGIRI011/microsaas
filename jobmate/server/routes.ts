@@ -401,7 +401,7 @@ api.post('/billing/cancel', requireWorkspace, requireWorkspaceAdmin, async (req,
     const response = await fetch('https://api.razorpay.com/v1/subscriptions/' + encodeURIComponent(subscription.provider_subscription_id) + '/cancel', {
       method: 'POST',
       headers: { authorization: 'Basic ' + auth, 'content-type': 'application/json' },
-      body: JSON.stringify({ cancel_at_cycle_end: cancelAtCycleEnd })
+      body: JSON.stringify({ cancel_at_cycle_end: cancelAtCycleEnd ? 1 : 0 })
     });
     const payload = await response.json() as { status?: string; error?: { description?: string } };
     if (!response.ok) return res.status(502).json({ error: 'razorpay_cancel_failed', message: payload.error?.description ?? 'Razorpay could not cancel this subscription.' });
