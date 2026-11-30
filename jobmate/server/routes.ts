@@ -22,7 +22,7 @@ const applicationSchema = z.object({
   notes: z.string().max(5000).optional().default('')
 });
 const stageSchema = z.enum(['Saved','Preparing','Applied','Assessment','Interview','Offer','Rejected','Withdrawn']);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
 api.use(requireAuth);
 
@@ -118,6 +118,16 @@ api.get('/applications', requireWorkspace, async (req, res, next) => {
 api.post('/applications', requireWorkspace, async (req, res, next) => {
   try {
     const body = applicationSchema.parse(req.body);
+    const { data: currentSubscription, error: subscriptionError } = await supabaseAdmin.from('subscriptions')
+      .select('plan_code,status').eq('workspace_id', req.workspaceId!).eq('status','active')
+      .order('updated_at', { ascending: false }).limit(1).maybeSingle();
+    if (subscriptionError) throw subscriptionError;
+    if (currentSubscription?.plan_code !== 'pro_monthly') {
+      const { count, error: countError } = await supabaseAdmin.from('job_applications')
+        .select('id', { count: 'exact', head: true }).eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id);
+      if (countError) throw countError;
+      if ((count ?? 0) >= 30) return res.status(402).json({ error: 'free_plan_limit_reached', message: 'Free plan includes 30 tracked applications. Upgrade to JobMate Pro to continue.' });
+    }
     const { data, error } = await supabaseAdmin.from('job_applications').insert({
       workspace_id: req.workspaceId!, user_id: req.user!.id, company: body.company, role: body.role,
       location: body.location, source: body.source, url: body.url, stage: 'Saved',
@@ -179,6 +189,11 @@ api.get('/billing/subscription', requireWorkspace, async (req, res, next) => {
 api.post('/billing/subscribe', requireWorkspace, requireWorkspaceAdmin, async (req, res, next) => {
   try {
     const { planCode } = z.object({ planCode: z.enum(['pro_monthly']) }).parse(req.body);
+    const { data: activeSubscription, error: activeSubscriptionError } = await supabaseAdmin.from('subscriptions')
+      .select('provider_subscription_id,status').eq('workspace_id', req.workspaceId!).eq('status','active')
+      .limit(1).maybeSingle();
+    if (activeSubscriptionError) throw activeSubscriptionError;
+    if (activeSubscription) return res.status(409).json({ error: 'subscription_already_active', message: 'This workspace already has an active Pro subscription.' });
     const keyId = process.env.RAZORPAY_KEY_ID;
     const keySecret = process.env.RAZORPAY_KEY_SECRET;
     const razorpayPlanId = process.env.RAZORPAY_PRO_MONTHLY_PLAN_ID;
