@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { FormEvent } from 'react';
 import { ArrowRight, BriefcaseBusiness, CheckCircle2, LockKeyhole, Mail } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -10,7 +11,7 @@ export default function AuthScreen() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
-  async function submit(event: React.FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError('');
