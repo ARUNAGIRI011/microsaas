@@ -5,6 +5,7 @@ import { supabaseAdmin } from './supabase.js';
 import { requireAuth, requireWorkspace, requireWorkspaceAdmin } from './middleware.js';
 
 export const api = Router();
+export const webhooks = Router();
 const resumeSchema = z.object({
   name: z.string().max(160).default(''), email: z.string().max(254).default(''),
   phone: z.string().max(40).default(''), city: z.string().max(120).default(''),
@@ -205,7 +206,7 @@ api.post('/billing/subscribe', requireWorkspace, requireWorkspaceAdmin, async (r
   } catch (error) { next(error); }
 });
 
-api.post('/webhooks/razorpay', async (req, res, next) => {
+webhooks.post('/razorpay', async (req, res, next) => {
   try {
     const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
     const signature = req.header('x-razorpay-signature') || '';
@@ -219,11 +220,14 @@ api.post('/webhooks/razorpay', async (req, res, next) => {
       event?: string;
       payload?: { subscription?: { entity?: { id?: string; status?: string; current_start?: number; current_end?: number } } };
     };
-    const { error: insertError } = await supabaseAdmin.from('webhook_events').insert({
+    const { error: insertError } = await supabaseAdmin.from('webhook_events').upsert({
       provider: 'razorpay', event_id: eventId, event_type: event.event ?? 'unknown', payload: event
-    });
-    if (insertError && insertError.code === '23505') return res.status(200).json({ received: true, duplicate: true });
+    }, { onConflict: 'provider,event_id', ignoreDuplicates: true });
     if (insertError) throw insertError;
+    const { data: existingEvent, error: eventReadError } = await supabaseAdmin.from('webhook_events')
+      .select('processed_at').eq('provider','razorpay').eq('event_id',eventId).single();
+    if (eventReadError) throw eventReadError;
+    if (existingEvent.processed_at) return res.status(200).json({ received: true, duplicate: true });
     const subscription = event.payload?.subscription?.entity;
     if (subscription?.id) {
       const statusMap: Record<string,string> = {
