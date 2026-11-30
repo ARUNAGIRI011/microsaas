@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import AuthScreen from './components/AuthScreen';
 import { supabase } from './lib/supabase';
@@ -15,7 +16,7 @@ type Resume = { name: string; email: string; phone: string; city: string; headli
 const stages: Stage[] = ['Saved','Preparing','Applied','Assessment','Interview','Offer','Rejected','Withdrawn'];
 const blankResume: Resume = { name:'Your Name', email:'you@example.com', phone:'+91 90000 00000', city:'Chennai, Tamil Nadu', headline:'Software Engineer | Java | Cloud', summary:'Write a concise 2–3 line professional summary focused on your real experience and strengths.', skills:'Java, Spring Boot, REST APIs, SQL, Linux, AWS, Azure, Git', experience:'Software Engineer — Company Name (2024–Present)\n• Built and maintained REST APIs using Java and Spring Boot.\n• Improved reliability by investigating production issues and documenting fixes.', education:'B.E. Computer Science — College Name (2020–2024)', projects:'Cloud Migration Automation\n• Automated repeatable migration checks using scripts and REST APIs.', certifications:'Microsoft Azure Fundamentals (AZ-900)' };
 const keywords = (text: string) => Array.from(new Set((text.toLowerCase().match(/[a-z][a-z0-9+#.-]{1,}/g) || []).filter(w => !['with','and','the','for','from','you','your','will','have','are','our','this','that','years','year','work','role','job','team','good','strong','ability','skills','experience','knowledge'].includes(w))));
-const today = () => new Date().toISOString().slice(0,10);
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
 type Workspace = { id: string; name: string; slug: string; workspace_type: 'personal' | 'career_center'; role: 'owner' | 'admin' | 'counsellor' | 'member' };
 
@@ -121,7 +122,7 @@ function JobMateWorkspace({ accessToken, workspace, onWorkspaceChange, onSignOut
   const filteredJobs = jobs.filter(j=>(filter==='All'||j.stage===filter) && (j.company+' '+j.role+' '+j.location).toLowerCase().includes(query.toLowerCase()));
 
   function updateResume(key:keyof Resume,value:string){ setResume(prev=>({...prev,[key]:value})); }
-  async function addJob(e:React.FormEvent){
+  async function addJob(e:FormEvent){
     e.preventDefault();
     if(!jobForm.company.trim()||!jobForm.role.trim()) return;
     try {
