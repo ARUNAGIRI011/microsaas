@@ -5,7 +5,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { api } from './routes.js';
+import { api, webhooks } from './routes.js';
 
 const app = express();
 const port = Number(process.env.PORT || 4000);
@@ -25,8 +25,7 @@ app.use(cors({
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'jobmate-api', time: new Date().toISOString() }));
 
 // Razorpay signature verification requires the exact raw request bytes.
-app.post('/api/webhooks/razorpay', express.raw({ type: 'application/json', limit: '256kb' }));
-app.use('/api/webhooks/razorpay', api);
+app.post('/api/webhooks/razorpay', express.raw({ type: 'application/json', limit: '256kb' }), webhooks);
 app.use(express.json({ limit: '1mb' }));
 app.use('/api', rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false }), api);
 
