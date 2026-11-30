@@ -29,7 +29,7 @@ Vite runs on port 5173 and proxies /api to the Node API on port 4000. Run npm ru
 
 ## Environment
 
-See .env.example. VITE_ variables are browser-visible; only the Supabase publishable/anon key belongs there. SUPABASE_SERVICE_ROLE_KEY, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET are server-only secrets. Never commit .env.
+See .env.example. VITE_ variables are browser-visible; only the Supabase publishable/anon key belongs there. SUPABASE_SECRET_KEY (or legacy SUPABASE_SERVICE_ROLE_KEY), RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET are server-only secrets. Never commit .env.
 
 ## Current implemented flows
 
