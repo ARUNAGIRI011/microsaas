@@ -33,7 +33,7 @@ if (process.env.SERVE_FRONTEND === 'true') {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const dist = path.resolve(currentDir, '../dist');
   app.use(express.static(dist));
-  app.get('*', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+  app.get('/{*path}', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
 }
 
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
