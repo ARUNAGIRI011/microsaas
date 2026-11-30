@@ -139,7 +139,7 @@ using (exists (select 1 from public.workspace_members m where m.workspace_id = w
 drop policy if exists "workspace owner updates workspace" on public.workspaces;
 create policy "workspace owner updates workspace" on public.workspaces for update to authenticated
 using (exists (select 1 from public.workspace_members m where m.workspace_id = workspaces.id and m.user_id = (select auth.uid()) and m.role in ('owner','admin')))
-with check (exists (select 1 from public.workspace_members m where m.workspace_id = id and m.user_id = (select auth.uid()) and m.role in ('owner','admin')));
+with check (exists (select 1 from public.workspace_members m where m.workspace_id = workspaces.id and m.user_id = (select auth.uid()) and m.role in ('owner','admin')));
 
 drop policy if exists "resume member select" on public.resumes;
 create policy "resume member select" on public.resumes for select to authenticated
