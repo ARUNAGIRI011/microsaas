@@ -25,7 +25,7 @@ app.use(cors({
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'jobmate-api', time: new Date().toISOString() }));
 
 // Razorpay signature verification requires the exact raw request bytes.
-app.post('/api/webhooks/razorpay', express.raw({ type: 'application/json', limit: '256kb' }), webhooks);
+app.use('/api/webhooks', express.raw({ type: 'application/json', limit: '256kb' }), webhooks);
 app.use(express.json({ limit: '1mb' }));
 app.use('/api', rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false }), api);
 
