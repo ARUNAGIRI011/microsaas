@@ -156,7 +156,8 @@ with check (exists (select 1 from public.workspace_members m where m.workspace_i
 
 drop policy if exists "resume member select" on public.resumes;
 create policy "resume member select" on public.resumes for select to authenticated
-using (exists (select 1 from public.workspace_members m where m.workspace_id = resumes.workspace_id and m.user_id = (select auth.uid())));
+using (exists (select 1 from public.workspace_members m where m.workspace_id = resumes.workspace_id and m.user_id = (select auth.uid())
+  and (resumes.user_id = (select auth.uid()) or m.role in ('owner','admin','counsellor'))));
 drop policy if exists "resume owner insert" on public.resumes;
 create policy "resume owner insert" on public.resumes for insert to authenticated
 with check (user_id = (select auth.uid()) and exists (select 1 from public.workspace_members m where m.workspace_id = resumes.workspace_id and m.user_id = (select auth.uid())));
@@ -170,7 +171,8 @@ using (user_id = (select auth.uid()) and exists (select 1 from public.workspace_
 
 drop policy if exists "applications member select" on public.job_applications;
 create policy "applications member select" on public.job_applications for select to authenticated
-using (exists (select 1 from public.workspace_members m where m.workspace_id = job_applications.workspace_id and m.user_id = (select auth.uid())));
+using (exists (select 1 from public.workspace_members m where m.workspace_id = job_applications.workspace_id and m.user_id = (select auth.uid())
+  and (job_applications.user_id = (select auth.uid()) or m.role in ('owner','admin','counsellor'))));
 drop policy if exists "applications owner insert" on public.job_applications;
 create policy "applications owner insert" on public.job_applications for insert to authenticated
 with check (user_id = (select auth.uid()) and exists (select 1 from public.workspace_members m where m.workspace_id = job_applications.workspace_id and m.user_id = (select auth.uid())));
@@ -199,19 +201,28 @@ on conflict (id) do update set public=false,file_size_limit=15728640,allowed_mim
 
 drop policy if exists "jobmate resume objects select" on storage.objects;
 create policy "jobmate resume objects select" on storage.objects for select to authenticated
-using (bucket_id='jobmate-resumes' and exists (
- select 1 from public.workspace_members m
- where m.workspace_id::text = (storage.foldername(name))[1] and m.user_id = (select auth.uid())
+using (bucket_id='jobmate-resumes' and (
+ (storage.foldername(name))[2] = (select auth.uid())::text
+ or exists (
+  select 1 from public.workspace_members m
+  where m.workspace_id::text = (storage.foldername(name))[1]
+    and m.user_id = (select auth.uid()) and m.role in ('owner','admin','counsellor')
+ )
 ));
 drop policy if exists "jobmate resume objects insert" on storage.objects;
 create policy "jobmate resume objects insert" on storage.objects for insert to authenticated
-with check (bucket_id='jobmate-resumes' and exists (
+with check (bucket_id='jobmate-resumes' and (storage.foldername(name))[2] = (select auth.uid())::text
+ and exists (
  select 1 from public.workspace_members m
  where m.workspace_id::text = (storage.foldername(name))[1] and m.user_id = (select auth.uid())
 ));
 drop policy if exists "jobmate resume objects delete" on storage.objects;
 create policy "jobmate resume objects delete" on storage.objects for delete to authenticated
-using (bucket_id='jobmate-resumes' and exists (
- select 1 from public.workspace_members m
- where m.workspace_id::text = (storage.foldername(name))[1] and m.user_id = (select auth.uid())
+using (bucket_id='jobmate-resumes' and (
+ (storage.foldername(name))[2] = (select auth.uid())::text
+ or exists (
+  select 1 from public.workspace_members m
+  where m.workspace_id::text = (storage.foldername(name))[1]
+    and m.user_id = (select auth.uid()) and m.role in ('owner','admin')
+ )
 ));
