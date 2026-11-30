@@ -52,16 +52,24 @@ export default function App() {
   if (bootError) return <div className="auth-loading"><p>{bootError}</p><button className="secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>;
   if (!workspace) return <div className="auth-loading">Creating your secure workspace…</div>;
 
-  return <JobMateWorkspace accessToken={session.access_token} workspace={workspace} onSignOut={() => supabase?.auth.signOut()}/>;
+  return <JobMateWorkspace accessToken={session.access_token} workspace={workspace} onWorkspaceChange={setWorkspace} onSignOut={() => supabase?.auth.signOut()}/>;
 }
 
-function JobMateWorkspace({ accessToken, workspace, onSignOut }: { accessToken: string; workspace: Workspace; onSignOut: () => void }) {
+function JobMateWorkspace({ accessToken, workspace, onWorkspaceChange, onSignOut }: { accessToken: string; workspace: Workspace; onWorkspaceChange: (workspace: Workspace) => void; onSignOut: () => void }) {
+  const [activeWorkspace,setActiveWorkspace] = useState<Workspace>(workspace);
+  const [workspaces,setWorkspaces] = useState<Workspace[]>([workspace]);
   const [tab,setTab] = useState<'overview'|'resume'|'applications'|'workflows'|'billing'>('overview');
   const [jobs,setJobs] = useState<Job[]>([]);
   const [resume,setResume] = useState<Resume>(blankResume);
   const [dataReady,setDataReady] = useState(false);
   const [subscription,setSubscription] = useState<{status:string;plan_code:string}>({status:'free',plan_code:'free'});
   const [billingBusy,setBillingBusy] = useState(false);
+  useEffect(() => { setActiveWorkspace(workspace); }, [workspace.id]);
+  useEffect(() => {
+    apiRequest<{workspaces: Workspace[]}>('/workspaces', accessToken)
+      .then(result => setWorkspaces(result.workspaces))
+      .catch(error => setNotice(error instanceof Error ? error.message : 'Could not load workspaces'));
+  }, [accessToken]);
   const [query,setQuery] = useState('');
   const [filter,setFilter] = useState('All');
   const [showAdd,setShowAdd] = useState(false);
@@ -73,9 +81,9 @@ function JobMateWorkspace({ accessToken, workspace, onSignOut }: { accessToken: 
   useEffect(() => {
     let active = true;
     Promise.all([
-      apiRequest<{ applications: Job[] }>('/applications', accessToken, { workspaceId: workspace.id }),
-      apiRequest<{ resume: Resume | null }>('/resume', accessToken, { workspaceId: workspace.id }),
-      apiRequest<{ subscription: { status: string; plan_code: string } }>('/billing/subscription', accessToken, { workspaceId: workspace.id })
+      apiRequest<{ applications: Job[] }>('/applications', accessToken, { workspaceId: activeWorkspace.id }),
+      apiRequest<{ resume: Resume | null }>('/resume', accessToken, { workspaceId: activeWorkspace.id }),
+      apiRequest<{ subscription: { status: string; plan_code: string } }>('/billing/subscription', accessToken, { workspaceId: activeWorkspace.id })
     ]).then(([applicationData,resumeData,billingData]) => {
       if (!active) return;
       setJobs(applicationData.applications);
@@ -85,16 +93,16 @@ function JobMateWorkspace({ accessToken, workspace, onSignOut }: { accessToken: 
       if (active) setNotice(error instanceof Error ? error.message : 'Could not load workspace data');
     }).finally(() => { if (active) setDataReady(true); });
     return () => { active = false; };
-  }, [accessToken, workspace.id]);
+  }, [accessToken, activeWorkspace.id]);
 
   useEffect(() => {
     if (!dataReady) return;
     const timer = window.setTimeout(() => {
-      apiRequest('/resume', accessToken, { method: 'PUT', workspaceId: workspace.id, body: resume })
+      apiRequest('/resume', accessToken, { method: 'PUT', workspaceId: activeWorkspace.id, body: resume })
         .catch(error => setNotice(error instanceof Error ? error.message : 'Resume could not be saved'));
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [resume, dataReady, accessToken, workspace.id]);
+  }, [resume, dataReady, accessToken, activeWorkspace.id]);
   useEffect(()=>{ if(!notice) return; const t=window.setTimeout(()=>setNotice(''),2600); return ()=>window.clearTimeout(t); },[notice]);
 
   const dueJobs = jobs.filter(j=>j.followUp && j.followUp <= today() && !['Rejected','Withdrawn','Offer'].includes(j.stage));
@@ -116,7 +124,7 @@ function JobMateWorkspace({ accessToken, workspace, onSignOut }: { accessToken: 
     e.preventDefault();
     if(!jobForm.company.trim()||!jobForm.role.trim()) return;
     try {
-      const result = await apiRequest<{ application: Job }>('/applications', accessToken, { method: 'POST', workspaceId: workspace.id, body: jobForm });
+      const result = await apiRequest<{ application: Job }>('/applications', accessToken, { method: 'POST', workspaceId: activeWorkspace.id, body: jobForm });
       setJobs(prev=>[result.application,...prev]);
       setJobForm({company:'',role:'',location:'',source:'Company website',url:'',followUp:'',notes:''});
       setShowAdd(false);
@@ -125,20 +133,37 @@ function JobMateWorkspace({ accessToken, workspace, onSignOut }: { accessToken: 
   }
   async function updateStage(id:string,stage:Stage){
     try {
-      await apiRequest('/applications/'+id, accessToken, { method:'PATCH', workspaceId:workspace.id, body:{stage} });
+      await apiRequest('/applications/'+id, accessToken, { method:'PATCH', workspaceId:activeWorkspace.id, body:{stage} });
       setJobs(prev=>prev.map(j=>j.id===id?{...j,stage}:j));
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not update application'); }
   }
   async function removeJob(id:string){
     try {
-      await apiRequest('/applications/'+id, accessToken, { method:'DELETE', workspaceId:workspace.id });
+      await apiRequest('/applications/'+id, accessToken, { method:'DELETE', workspaceId:activeWorkspace.id });
       setJobs(prev=>prev.filter(j=>j.id!==id));
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not remove application'); }
+  }
+  async function createCareerCentre(){
+    const name = window.prompt('Name your career centre workspace');
+    if (!name || name.trim().length < 2) return;
+    try {
+      const result = await apiRequest<{workspace: Workspace}>('/workspaces', accessToken, { method:'POST', body:{name:name.trim(),workspaceType:'career_center'} });
+      setWorkspaces(prev=>[...prev,result.workspace]);
+      setActiveWorkspace(result.workspace);
+      onWorkspaceChange(result.workspace);
+      setNotice('Career centre workspace created');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not create workspace'); }
+  }
+  function switchWorkspace(id:string){
+    const next = workspaces.find(item=>item.id===id);
+    if (!next) return;
+    setActiveWorkspace(next);
+    onWorkspaceChange(next);
   }
   async function upgradeToPro(){
     setBillingBusy(true);
     try {
-      const result = await apiRequest<{checkoutUrl:string}>('/billing/subscribe', accessToken, { method:'POST', workspaceId:workspace.id, body:{planCode:'pro_monthly'} });
+      const result = await apiRequest<{checkoutUrl:string}>('/billing/subscribe', accessToken, { method:'POST', workspaceId:activeWorkspace.id, body:{planCode:'pro_monthly'} });
       window.location.assign(result.checkoutUrl);
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Billing is not configured yet'); }
     finally { setBillingBusy(false); }
@@ -152,10 +177,10 @@ function JobMateWorkspace({ accessToken, workspace, onSignOut }: { accessToken: 
       <div className="brand"><div className="brand-mark">J</div><div><b>JobMate</b><small>INDIA</small></div></div>
       <div className="workspace-label">YOUR WORKSPACE</div>
       <nav>{nav.map(n=><button key={n.id} className={tab===n.id?'nav-item active':'nav-item'} onClick={()=>setTab(n.id)}><n.icon size={18}/><span>{n.label}</span>{n.id==='applications'&&<em>{jobs.length}</em>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="help-card"><CircleHelp size={18}/><b>Need a little help?</b><p>Build your resume and keep every application in one place.</p><button onClick={()=>setTab('workflows')}>See quick guides <ArrowUpRight size={14}/></button></div><div className="user-mini"><div className="avatar">J</div><div><b>{workspace.name}</b><small>{subscription.plan_code==='pro_monthly'?'JobMate Pro':'Free workspace'}</small></div><button className="signout-mini" onClick={onSignOut} title="Sign out"><LogOut size={16}/></button></div></div>
+      <div className="sidebar-bottom"><div className="help-card"><CircleHelp size={18}/><b>Need a little help?</b><p>Build your resume and keep every application in one place.</p><button onClick={()=>setTab('workflows')}>See quick guides <ArrowUpRight size={14}/></button></div><div className="user-mini"><div className="avatar">J</div><div><b>{activeWorkspace.name}</b><small>{subscription.plan_code==='pro_monthly'?'JobMate Pro':'Free workspace'}</small></div><button className="signout-mini" onClick={onSignOut} title="Sign out"><LogOut size={16}/></button></div></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div className="mobile-brand"><div className="brand-mark">J</div><b>JobMate India</b></div><div className="crumb">{workspace.name} <span>/</span> {nav.find(n=>n.id===tab)?.label}</div><div className="top-actions"><button className="language" onClick={()=>setLanguage(language==='English'?'தமிழ்':'English')}>{language} <ChevronDown size={14}/></button><button className="icon-btn" title="Notifications" onClick={()=>setNotice(dueJobs.length?dueJobs.length+' follow-ups are due':'No pending notifications')}><Bell size={18}/>{dueJobs.length>0&&<i/>}</button><button className="icon-btn" title="Sign out" onClick={onSignOut}><LogOut size={18}/></button></div></header>
+      <header className="topbar"><div className="mobile-brand"><div className="brand-mark">J</div><b>JobMate India</b></div><div className="crumb"><select className="workspace-select" aria-label="Active workspace" value={activeWorkspace.id} onChange={e=>switchWorkspace(e.target.value)}>{workspaces.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select><span>/</span> {nav.find(n=>n.id===tab)?.label}</div><div className="top-actions"><button className="icon-btn" title="Create career centre workspace" onClick={createCareerCentre}><Plus size={17}/></button><button className="language" onClick={()=>setLanguage(language==='English'?'தமிழ்':'English')}>{language} <ChevronDown size={14}/></button><button className="icon-btn" title="Notifications" onClick={()=>setNotice(dueJobs.length?dueJobs.length+' follow-ups are due':'No pending notifications')}><Bell size={18}/>{dueJobs.length>0&&<i/>}</button><button className="icon-btn" title="Sign out" onClick={onSignOut}><LogOut size={18}/></button></div></header>
       <div className="content">
         {!dataReady ? <div className="loading-panel">Loading your private workspace…</div> : <>
         {tab==='overview'&&<><section className="welcome-row"><div><div className="eyebrow">YOUR CAREER WORKSPACE</div><h1>Make your next move. <span>With clarity.</span></h1><p>One place for your resume, applications and interview follow-ups.</p></div><button className="primary" onClick={()=>setTab('resume')}><FileText size={16}/> Build my resume</button></section>
@@ -168,7 +193,7 @@ function JobMateWorkspace({ accessToken, workspace, onSignOut }: { accessToken: 
           <aside className="resume-side"><section className="panel score-panel"><div className="panel-head"><div><h2>Readability checklist</h2><p>Basic document checks, not an ATS guarantee.</p></div><Gauge size={19} className="muted"/></div><div className="score"><strong>{score}</strong><span>/ 100</span></div><div className="score-track"><i style={{width:score+'%'}}/></div>{atsChecks.map(c=><div className="check-row" key={c.label}><span className={c.ok?'check-ok':'check-no'}>{c.ok?<Check size={13}/>:<X size={13}/>}</span>{c.label}</div>)}</section>
           <section className="panel match-panel"><h2>Compare with a job description</h2><p>Paste the job requirements to compare wording with your resume.</p><textarea value={jd} onChange={e=>setJd(e.target.value)} rows={5} placeholder="Paste job description here..."/>{jd.trim()&&<><div className="match-summary"><b>{matched.found.length}</b> matched <span>·</span> <b>{matched.missing.length}</b> not found</div><div className="chips">{matched.found.slice(0,18).map(t=><span className="chip good" key={t}>{t}</span>)}{matched.missing.slice(0,18).map(t=><span className="chip missing" key={t}>{t}</span>)}</div><small className="disclaimer">Keyword presence only. Add a term only if it accurately describes your experience.</small></>}</section></aside></div><div className="print-resume"><ResumePreview resume={resume}/></div></>}
         {tab==='applications'&&<><section className="page-heading"><div><div className="eyebrow">JOB SEARCH TRACKER</div><h1>Your opportunities, organised.</h1><p>Track applications, stages, recruiter follow-ups and interview notes.</p></div><div className="heading-actions"><button className="secondary" onClick={exportCsv}><Upload size={15}/> Export CSV</button><button className="primary" onClick={()=>setShowAdd(true)}><Plus size={16}/> Add application</button></div></section><section className="panel"><div className="toolbar"><div className="searchbox"><Search size={16}/><input placeholder="Search company, role or location" value={query} onChange={e=>setQuery(e.target.value)}/></div><div className="filterbox"><Filter size={15}/><select value={filter} onChange={e=>setFilter(e.target.value)}><option>All</option>{stages.map(s=><option key={s}>{s}</option>)}</select></div></div><JobTable jobs={filteredJobs} onStage={updateStage} onRemove={removeJob}/>{filteredJobs.length===0&&<div className="empty-state">No applications match this filter. Try another search or add a job.</div>}</section>{showAdd&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowAdd(false)}}><form className="modal" onSubmit={addJob}><div className="modal-head"><div><h2>Add an application</h2><p>Keep the details you need for your next follow-up.</p></div><button type="button" className="icon-btn" onClick={()=>setShowAdd(false)}><X size={18}/></button></div><div className="form-grid"><Field label="Company *" value={jobForm.company} onChange={v=>setJobForm(p=>({...p,company:v}))}/><Field label="Job title *" value={jobForm.role} onChange={v=>setJobForm(p=>({...p,role:v}))}/><Field label="Location" value={jobForm.location} onChange={v=>setJobForm(p=>({...p,location:v}))}/><div className="field"><label>Source</label><select value={jobForm.source} onChange={e=>setJobForm(p=>({...p,source:e.target.value}))}><option>Company website</option><option>LinkedIn</option><option>Naukri</option><option>Referral</option><option>College placement</option><option>Other</option></select></div><Field label="Job URL" value={jobForm.url} onChange={v=>setJobForm(p=>({...p,url:v}))}/><Field label="Follow-up date" type="date" value={jobForm.followUp} onChange={v=>setJobForm(p=>({...p,followUp:v}))}/><div className="field full"><label>Notes</label><textarea rows={3} value={jobForm.notes} onChange={e=>setJobForm(p=>({...p,notes:e.target.value}))}/></div></div><div className="modal-actions"><button type="button" className="secondary" onClick={()=>setShowAdd(false)}>Cancel</button><button className="primary" type="submit">Save application</button></div></form></div>}</>}
-        {tab==='billing'&&<><section className="page-heading"><div><div className="eyebrow">YOUR PLAN</div><h1>Simple pricing. No surprises.</h1><p>Start free and upgrade when your job search needs more room.</p></div></section><div className="two-col billing-grid"><section className="panel"><div className="panel-head"><div><h2>Free</h2><p>For starting your job search.</p></div><span className="workflow-tag">CURRENT BASE TIER</span></div><div className="billing-price">₹0 <small>/ forever</small></div><ul className="billing-list"><li><Check size={15}/> Resume builder and basic checks</li><li><Check size={15}/> Job description keyword comparison</li><li><Check size={15}/> Up to 30 tracked applications</li><li><Check size={15}/> CSV export</li></ul></section><section className="panel pro-plan"><div className="panel-head"><div><h2>JobMate Pro</h2><p>For an active job search.</p></div><span className="workflow-tag">PROPOSED PLAN</span></div><div className="billing-price">₹199 <small>/ month</small></div><ul className="billing-list"><li><Check size={15}/> Unlimited job applications</li><li><Check size={15}/> More resume versions</li><li><Check size={15}/> Private resume file uploads</li><li><Check size={15}/> Career insights and enhanced reminders</li></ul><button className="primary" disabled={billingBusy||subscription.status==='active'} onClick={upgradeToPro}>{billingBusy?'Opening secure checkout…':subscription.status==='active'?'Pro subscription active':'Upgrade with Razorpay'}</button><small className="disclaimer">Payment is enabled only after Razorpay plan and server secrets are configured. Subscription activation is confirmed by a signed webhook, not the browser redirect.</small></section></div><section className="panel"><div className="panel-head"><div><h2>Subscription status</h2><p>Workspace: {workspace.name}</p></div><span className="workflow-tag">{subscription.status.toUpperCase()}</span></div><p className="billing-status">Current plan: <b>{subscription.plan_code==='pro_monthly'?'JobMate Pro':'Free'}</b></p></section></>}
+        {tab==='billing'&&<><section className="page-heading"><div><div className="eyebrow">YOUR PLAN</div><h1>Simple pricing. No surprises.</h1><p>Start free and upgrade when your job search needs more room.</p></div></section><div className="two-col billing-grid"><section className="panel"><div className="panel-head"><div><h2>Free</h2><p>For starting your job search.</p></div><span className="workflow-tag">CURRENT BASE TIER</span></div><div className="billing-price">₹0 <small>/ forever</small></div><ul className="billing-list"><li><Check size={15}/> Resume builder and basic checks</li><li><Check size={15}/> Job description keyword comparison</li><li><Check size={15}/> Up to 30 tracked applications</li><li><Check size={15}/> CSV export</li></ul></section><section className="panel pro-plan"><div className="panel-head"><div><h2>JobMate Pro</h2><p>For an active job search.</p></div><span className="workflow-tag">PROPOSED PLAN</span></div><div className="billing-price">₹199 <small>/ month</small></div><ul className="billing-list"><li><Check size={15}/> Unlimited job applications</li><li><Check size={15}/> More resume versions</li><li><Check size={15}/> Private resume file uploads</li><li><Check size={15}/> Career insights and enhanced reminders</li></ul><button className="primary" disabled={billingBusy||subscription.status==='active'} onClick={upgradeToPro}>{billingBusy?'Opening secure checkout…':subscription.status==='active'?'Pro subscription active':'Upgrade with Razorpay'}</button><small className="disclaimer">Payment is enabled only after Razorpay plan and server secrets are configured. Subscription activation is confirmed by a signed webhook, not the browser redirect.</small></section></div><section className="panel"><div className="panel-head"><div><h2>Subscription status</h2><p>Workspace: {activeWorkspace.name}</p></div><span className="workflow-tag">{subscription.status.toUpperCase()}</span></div><p className="billing-status">Current plan: <b>{subscription.plan_code==='pro_monthly'?'JobMate Pro':'Free'}</b></p></section></>}
         {tab==='workflows'&&<><section className="page-heading"><div><div className="eyebrow">SIMPLE AUTOMATIONS</div><h1>Let the small tasks run themselves.</h1><p>Configurable workflows for your job search. No paid AI calls required.</p></div></section><div className="workflow-grid"><Workflow icon={Bell} title="Application follow-up" trigger="A follow-up date arrives" steps="Create an in-app reminder → optional email → mark delivery." tag="Ready for backend integration"/><Workflow icon={CalendarDays} title="Interview reminder" trigger="Interview is within 24 hours" steps="Show a reminder → add interview notes checklist → log outcome." tag="Ready for backend integration"/><Workflow icon={FileCheck2} title="Resume quality check" trigger="You click Check resume" steps="Check sections, contact details, text layout and date consistency." tag="Local deterministic check"/><Workflow icon={Target} title="Job description match" trigger="You paste a job description" steps="Compare keywords → show matches and gaps → you approve edits." tag="Local deterministic check"/><Workflow icon={Activity} title="Weekly job-search digest" trigger="Monday at 8:00 AM" steps="Summarise applications, upcoming interviews and overdue actions." tag="Opt-in scheduled workflow"/><Workflow icon={Check} title="Application status history" trigger="You change an application stage" steps="Record stage change and timestamp → refresh pipeline metrics." tag="Ready for backend integration"/></div><section className="panel workflow-note"><div className="note-icon"><Sparkles size={19}/></div><div><h3>Open-source automation engine</h3><p>Planned integration: self-hosted Activepieces Community Edition for operator-managed notifications. JobMate keeps workflow settings in its own database; customers get simple toggles and schedules, not access to automation secrets or arbitrary workflow code.</p><a href="https://www.activepieces.com/docs/about/license" target="_blank" rel="noreferrer">Review Activepieces licensing <ArrowUpRight size={13}/></a></div></section></>}
         </>}
       </div>
