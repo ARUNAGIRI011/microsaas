@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import { ZodError } from 'zod';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { api, webhooks } from './routes.js';
@@ -37,6 +38,10 @@ if (process.env.SERVE_FRONTEND === 'true') {
 }
 
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (error instanceof ZodError) return res.status(400).json({ error: 'validation_error', issues: error.issues });
+  if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ error: 'file_too_large', message: 'Resume files must be 15 MB or smaller.' });
+  }
   const message = error instanceof Error ? error.message : 'Unexpected server error';
   if (process.env.NODE_ENV !== 'production') console.error(error);
   res.status(500).json({ error: 'internal_server_error', message: process.env.NODE_ENV === 'production' ? 'An unexpected error occurred.' : message });
