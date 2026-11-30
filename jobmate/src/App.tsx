@@ -7,7 +7,7 @@ import { apiRequest, uploadFile } from './lib/api';
 import {
   Activity, ArrowUpRight, Bell, BriefcaseBusiness, CalendarDays, Check,
   ChevronDown, CircleHelp, FileCheck2, FileText, Filter, Gauge, LayoutDashboard,
-  Plus, Search, Sparkles, Target, Trash2, Upload, X, CreditCard, LogOut
+  Plus, Search, Sparkles, Target, Trash2, Upload, X, CreditCard, LogOut, Users, UserPlus
 } from 'lucide-react';
 
 type Stage = 'Saved' | 'Preparing' | 'Applied' | 'Assessment' | 'Interview' | 'Offer' | 'Rejected' | 'Withdrawn';
@@ -59,7 +59,7 @@ export default function App() {
 function JobMateWorkspace({ accessToken, workspace, onWorkspaceChange, onSignOut }: { accessToken: string; workspace: Workspace; onWorkspaceChange: (workspace: Workspace) => void; onSignOut: () => void }) {
   const [activeWorkspace,setActiveWorkspace] = useState<Workspace>(workspace);
   const [workspaces,setWorkspaces] = useState<Workspace[]>([workspace]);
-  const [tab,setTab] = useState<'overview'|'resume'|'applications'|'workflows'|'billing'>('overview');
+  const [tab,setTab] = useState<'overview'|'resume'|'applications'|'workflows'|'billing'|'team'>('overview');
   const [jobs,setJobs] = useState<Job[]>([]);
   const [resume,setResume] = useState<Resume>(blankResume);
   const [dataReady,setDataReady] = useState(false);
@@ -68,6 +68,10 @@ function JobMateWorkspace({ accessToken, workspace, onWorkspaceChange, onSignOut
   const [resumeFileUploaded,setResumeFileUploaded] = useState(false);
   const [resumeFileName,setResumeFileName] = useState<string | null>(null);
   const [fileBusy,setFileBusy] = useState(false);
+  const [members,setMembers] = useState<Array<{userId:string;email:string;fullName:string;role:string}>>([]);
+  const [inviteEmail,setInviteEmail] = useState('');
+  const [inviteRole,setInviteRole] = useState<'admin'|'counsellor'|'member'>('member');
+  const [teamBusy,setTeamBusy] = useState(false);
   useEffect(() => { setActiveWorkspace(workspace); }, [workspace.id]);
   useEffect(() => {
     apiRequest<{workspaces: Workspace[]}>('/workspaces', accessToken)
@@ -81,6 +85,12 @@ function JobMateWorkspace({ accessToken, workspace, onWorkspaceChange, onSignOut
   const [jd,setJd] = useState('');
   const [notice,setNotice] = useState('');
   const [language,setLanguage] = useState('English');
+  useEffect(() => {
+    if (activeWorkspace.workspace_type !== 'career_center') { setMembers([]); return; }
+    apiRequest<{members: Array<{userId:string;email:string;fullName:string;role:string}>}>('/workspaces/members', accessToken, { workspaceId: activeWorkspace.id })
+      .then(result => setMembers(result.members))
+      .catch(error => setNotice(error instanceof Error ? error.message : 'Could not load team members'));
+  }, [accessToken, activeWorkspace.id, activeWorkspace.workspace_type]);
 
   useEffect(() => {
     let active = true;
@@ -193,6 +203,27 @@ function JobMateWorkspace({ accessToken, workspace, onWorkspaceChange, onSignOut
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not remove resume file'); }
     finally { setFileBusy(false); }
   }
+  async function inviteMember(event:FormEvent){
+    event.preventDefault();
+    if(!inviteEmail.trim()) return;
+    setTeamBusy(true);
+    try {
+      await apiRequest('/workspaces/invite', accessToken, { method:'POST', workspaceId:activeWorkspace.id, body:{email:inviteEmail.trim(),role:inviteRole} });
+      setInviteEmail('');
+      const result = await apiRequest<{members: Array<{userId:string;email:string;fullName:string;role:string}>}>('/workspaces/members', accessToken, { workspaceId:activeWorkspace.id });
+      setMembers(result.members);
+      setNotice('Invitation sent to ' + inviteEmail.trim());
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not send invitation'); }
+    finally { setTeamBusy(false); }
+  }
+  async function removeMember(userId:string){
+    if(!window.confirm('Remove this member from the career-centre workspace?')) return;
+    try {
+      await apiRequest('/workspaces/members/'+userId, accessToken, { method:'DELETE', workspaceId:activeWorkspace.id });
+      setMembers(prev=>prev.filter(member=>member.userId!==userId));
+      setNotice('Workspace member removed');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not remove member'); }
+  }
   async function upgradeToPro(){
     setBillingBusy(true);
     try {
@@ -203,7 +234,7 @@ function JobMateWorkspace({ accessToken, workspace, onWorkspaceChange, onSignOut
   }
   function exportCsv(){ const rows=[['Company','Role','Location','Stage','Applied date','Follow-up','Source'],...jobs.map(j=>[j.company,j.role,j.location,j.stage,j.appliedAt,j.followUp,j.source])]; const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='jobmate-applications.csv'; a.click(); URL.revokeObjectURL(a.href); }
   function exportResume(){ window.print(); }
-  const nav=[{id:'overview',label:'Overview',icon:LayoutDashboard},{id:'resume',label:'Resume builder',icon:FileText},{id:'applications',label:'Job tracker',icon:BriefcaseBusiness},{id:'workflows',label:'Workflows',icon:Activity},{id:'billing',label:'Plan & billing',icon:CreditCard}] as const;
+  const nav=[{id:'overview',label:'Overview',icon:LayoutDashboard},{id:'resume',label:'Resume builder',icon:FileText},{id:'applications',label:'Job tracker',icon:BriefcaseBusiness},{id:'workflows',label:'Workflows',icon:Activity},{id:'billing',label:'Plan & billing',icon:CreditCard},{id:'team',label:'Team',icon:Users}] as const;
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -227,6 +258,7 @@ function JobMateWorkspace({ accessToken, workspace, onWorkspaceChange, onSignOut
           <section className="panel match-panel"><h2>Compare with a job description</h2><p>Paste the job requirements to compare wording with your resume.</p><textarea value={jd} onChange={e=>setJd(e.target.value)} rows={5} placeholder="Paste job description here..."/>{jd.trim()&&<><div className="match-summary"><b>{matched.found.length}</b> matched <span>·</span> <b>{matched.missing.length}</b> not found</div><div className="chips">{matched.found.slice(0,18).map(t=><span className="chip good" key={t}>{t}</span>)}{matched.missing.slice(0,18).map(t=><span className="chip missing" key={t}>{t}</span>)}</div><small className="disclaimer">Keyword presence only. Add a term only if it accurately describes your experience.</small></>}</section></aside></div><div className="print-resume"><ResumePreview resume={resume}/></div></>}
         {tab==='applications'&&<><section className="page-heading"><div><div className="eyebrow">JOB SEARCH TRACKER</div><h1>Your opportunities, organised.</h1><p>Track applications, stages, recruiter follow-ups and interview notes.</p></div><div className="heading-actions"><button className="secondary" onClick={exportCsv}><Upload size={15}/> Export CSV</button><button className="primary" onClick={()=>setShowAdd(true)}><Plus size={16}/> Add application</button></div></section><section className="panel"><div className="toolbar"><div className="searchbox"><Search size={16}/><input placeholder="Search company, role or location" value={query} onChange={e=>setQuery(e.target.value)}/></div><div className="filterbox"><Filter size={15}/><select value={filter} onChange={e=>setFilter(e.target.value)}><option>All</option>{stages.map(s=><option key={s}>{s}</option>)}</select></div></div><JobTable jobs={filteredJobs} onStage={updateStage} onRemove={removeJob}/>{filteredJobs.length===0&&<div className="empty-state">No applications match this filter. Try another search or add a job.</div>}</section>{showAdd&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowAdd(false)}}><form className="modal" onSubmit={addJob}><div className="modal-head"><div><h2>Add an application</h2><p>Keep the details you need for your next follow-up.</p></div><button type="button" className="icon-btn" onClick={()=>setShowAdd(false)}><X size={18}/></button></div><div className="form-grid"><Field label="Company *" value={jobForm.company} onChange={v=>setJobForm(p=>({...p,company:v}))}/><Field label="Job title *" value={jobForm.role} onChange={v=>setJobForm(p=>({...p,role:v}))}/><Field label="Location" value={jobForm.location} onChange={v=>setJobForm(p=>({...p,location:v}))}/><div className="field"><label>Source</label><select value={jobForm.source} onChange={e=>setJobForm(p=>({...p,source:e.target.value}))}><option>Company website</option><option>LinkedIn</option><option>Naukri</option><option>Referral</option><option>College placement</option><option>Other</option></select></div><Field label="Job URL" value={jobForm.url} onChange={v=>setJobForm(p=>({...p,url:v}))}/><Field label="Follow-up date" type="date" value={jobForm.followUp} onChange={v=>setJobForm(p=>({...p,followUp:v}))}/><div className="field full"><label>Notes</label><textarea rows={3} value={jobForm.notes} onChange={e=>setJobForm(p=>({...p,notes:e.target.value}))}/></div></div><div className="modal-actions"><button type="button" className="secondary" onClick={()=>setShowAdd(false)}>Cancel</button><button className="primary" type="submit">Save application</button></div></form></div>}</>}
         {tab==='billing'&&<><section className="page-heading"><div><div className="eyebrow">YOUR PLAN</div><h1>Simple pricing. No surprises.</h1><p>Start free and upgrade when your job search needs more room.</p></div></section><div className="two-col billing-grid"><section className="panel"><div className="panel-head"><div><h2>Free</h2><p>For starting your job search.</p></div><span className="workflow-tag">CURRENT BASE TIER</span></div><div className="billing-price">₹0 <small>/ forever</small></div><ul className="billing-list"><li><Check size={15}/> Resume builder and basic checks</li><li><Check size={15}/> Job description keyword comparison</li><li><Check size={15}/> Up to 30 tracked applications</li><li><Check size={15}/> CSV export</li></ul></section><section className="panel pro-plan"><div className="panel-head"><div><h2>JobMate Pro</h2><p>For an active job search.</p></div><span className="workflow-tag">PROPOSED PLAN</span></div><div className="billing-price">₹199 <small>/ member / month</small></div><ul className="billing-list"><li><Check size={15}/> Unlimited job applications</li><li><Check size={15}/> Private PDF / DOC / DOCX storage</li><li><Check size={15}/> Resume builder and keyword matching</li><li><Check size={15}/> CSV export and workspace switching</li></ul><button className="primary" disabled={billingBusy||subscription.status==='active'} onClick={upgradeToPro}>{billingBusy?'Opening secure checkout…':subscription.status==='active'?'Pro subscription active':'Upgrade with Razorpay'}</button><small className="disclaimer">Payment is enabled only after Razorpay plan and server secrets are configured. Subscription activation is confirmed by a signed webhook, not the browser redirect.</small></section></div><section className="panel"><div className="panel-head"><div><h2>Subscription status</h2><p>Workspace: {activeWorkspace.name}</p></div><span className="workflow-tag">{subscription.status.toUpperCase()}</span></div><p className="billing-status">Current plan: <b>{subscription.plan_code==='pro_monthly'?'JobMate Pro':'Free'}</b></p></section></>}
+        {tab==='team'&&<><section className="page-heading"><div><div className="eyebrow">CAREER CENTRE WORKSPACE</div><h1>Manage your team.</h1><p>Invite counsellors and members to collaborate inside {activeWorkspace.name}.</p></div><span className="workflow-tag">{members.length} MEMBERS</span></section>{activeWorkspace.workspace_type!=='career_center'?<section className="panel"><h2>Team workspaces</h2><p className="match-summary">Create a career-centre workspace to invite counsellors and manage access for your coaching team.</p><button className="primary" onClick={createCareerCentre}>Create career-centre workspace</button></section>:<><section className="panel"><div className="panel-head"><div><h2>Invite a member</h2><p>Supabase Auth sends the invitation email using your configured Auth email provider.</p></div><UserPlus size={18} className="muted"/></div><form className="invite-form" onSubmit={inviteMember}><div className="field"><label>Email address</label><input type="email" required placeholder="counsellor@example.com" value={inviteEmail} onChange={e=>setInviteEmail(e.target.value)}/></div><div className="field"><label>Workspace role</label><select value={inviteRole} onChange={e=>setInviteRole(e.target.value as 'admin'|'counsellor'|'member')}><option value="member">Member</option><option value="counsellor">Counsellor</option><option value="admin">Admin</option></select></div><button className="primary" disabled={teamBusy}>{teamBusy?'Sending…':'Send invitation'}</button></form><small className="disclaimer">Inviting an email that already has a JobMate account may require a separate existing-user invitation flow. Configure Supabase Auth email delivery before inviting real users.</small></section><section className="panel"><div className="panel-head"><div><h2>Workspace members</h2><p>Billing quantity is based on active workspace members at checkout.</p></div></div>{members.map(member=><div className="member-row" key={member.userId}><div className="avatar">{(member.fullName||member.email||'U').slice(0,1).toUpperCase()}</div><div className="member-detail"><b>{member.fullName||member.email||'Invited user'}</b><small>{member.email}</small></div><span className="workflow-tag">{member.role}</span>{member.role!=='owner'&&activeWorkspace.role==='owner'&&<button className="delete-btn" title="Remove member" onClick={()=>removeMember(member.userId)}><Trash2 size={15}/></button>}</div>)}</section></>}</>}
         {tab==='workflows'&&<><section className="page-heading"><div><div className="eyebrow">SIMPLE AUTOMATIONS</div><h1>Let the small tasks run themselves.</h1><p>Configurable workflows for your job search. No paid AI calls required.</p></div></section><div className="workflow-grid"><Workflow icon={Bell} title="Application follow-up" trigger="A follow-up date arrives" steps="Create an in-app reminder → optional email → mark delivery." tag="Ready for backend integration"/><Workflow icon={CalendarDays} title="Interview reminder" trigger="Interview is within 24 hours" steps="Show a reminder → add interview notes checklist → log outcome." tag="Ready for backend integration"/><Workflow icon={FileCheck2} title="Resume quality check" trigger="You click Check resume" steps="Check sections, contact details, text layout and date consistency." tag="Local deterministic check"/><Workflow icon={Target} title="Job description match" trigger="You paste a job description" steps="Compare keywords → show matches and gaps → you approve edits." tag="Local deterministic check"/><Workflow icon={Activity} title="Weekly job-search digest" trigger="Monday at 8:00 AM" steps="Summarise applications, upcoming interviews and overdue actions." tag="Opt-in scheduled workflow"/><Workflow icon={Check} title="Application status history" trigger="You change an application stage" steps="Record stage change and timestamp → refresh pipeline metrics." tag="Ready for backend integration"/></div><section className="panel workflow-note"><div className="note-icon"><Sparkles size={19}/></div><div><h3>Open-source automation engine</h3><p>Planned integration: self-hosted Activepieces Community Edition for operator-managed notifications. JobMate keeps workflow settings in its own database; customers get simple toggles and schedules, not access to automation secrets or arbitrary workflow code.</p><a href="https://www.activepieces.com/docs/about/license" target="_blank" rel="noreferrer">Review Activepieces licensing <ArrowUpRight size={13}/></a></div></section></>}
         </>}
       </div>
