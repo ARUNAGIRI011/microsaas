@@ -30,10 +30,24 @@ export function mapRazorpaySubscriptionStatus(eventName: string, providerStatus?
   return allowed.includes(providerStatus as RazorpaySubscriptionStatus) ? providerStatus as RazorpaySubscriptionStatus : null;
 }
 
-export function shouldApplyRazorpayEvent(currentEventAt: string | null, incomingCreatedAt: number | null | undefined): boolean {
+const STATUS_PRIORITY: Record<RazorpaySubscriptionStatus, number> = {
+  created: 0, authenticated: 1, pending: 2, active: 3,
+  paused: 4, halted: 5, cancelled: 6, completed: 6, expired: 6
+};
+
+export function shouldApplyRazorpayEvent(
+  currentEventAt: string | null,
+  currentStatus: string | null,
+  incomingCreatedAt: number | null | undefined,
+  incomingStatus: RazorpaySubscriptionStatus
+): boolean {
   if (!incomingCreatedAt || !Number.isFinite(incomingCreatedAt)) return true;
   if (!currentEventAt) return true;
-  return incomingCreatedAt * 1000 >= Date.parse(currentEventAt);
+  const incomingMs = incomingCreatedAt * 1000;
+  const currentMs = Date.parse(currentEventAt);
+  if (incomingMs !== currentMs) return incomingMs > currentMs;
+  const currentPriority = STATUS_PRIORITY[currentStatus as RazorpaySubscriptionStatus] ?? -1;
+  return STATUS_PRIORITY[incomingStatus] >= currentPriority;
 }
 
 export function hasProEntitlement(status: string): boolean {
