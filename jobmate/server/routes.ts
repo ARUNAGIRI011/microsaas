@@ -274,11 +274,15 @@ api.post('/billing/subscribe', requireWorkspace, requireWorkspaceAdmin, async (r
     if (!keyId || !keySecret || !razorpayPlanId) {
       return res.status(503).json({ error: 'billing_not_configured', message: 'Razorpay keys and the ₹199 monthly plan ID must be configured on the API server.' });
     }
+    const { count: memberCount, error: memberCountError } = await supabaseAdmin.from('workspace_members')
+      .select('id', { count: 'exact', head: true }).eq('workspace_id', req.workspaceId!);
+    if (memberCountError) throw memberCountError;
+    const quantity = Math.max(1, memberCount ?? 1);
     const auth = Buffer.from(keyId + ':' + keySecret).toString('base64');
     const response = await fetch('https://api.razorpay.com/v1/subscriptions', {
       method: 'POST',
       headers: { authorization: 'Basic ' + auth, 'content-type': 'application/json' },
-      body: JSON.stringify({ plan_id: razorpayPlanId, total_count: 120, quantity: 1, customer_notify: true,
+      body: JSON.stringify({ plan_id: razorpayPlanId, total_count: 120, quantity, customer_notify: true,
         notes: { workspace_id: req.workspaceId!, user_id: req.user!.id, plan_code: planCode } })
     });
     const payload = await response.json() as { id?: string; short_url?: string; status?: string; error?: { description?: string } };
@@ -287,7 +291,7 @@ api.post('/billing/subscribe', requireWorkspace, requireWorkspaceAdmin, async (r
     }
     const { error } = await supabaseAdmin.from('subscriptions').upsert({
       workspace_id: req.workspaceId!, plan_code: planCode, provider: 'razorpay',
-      provider_subscription_id: payload.id, status: payload.status ?? 'created',
+      provider_subscription_id: payload.id, status: payload.status ?? 'created', quantity,
       cancel_at_period_end: false, updated_at: new Date().toISOString()
     }, { onConflict: 'provider_subscription_id' });
     if (error) throw error;
@@ -329,6 +333,7 @@ webhooks.post('/razorpay', async (req, res, next) => {
       if (status) {
         const { error } = await supabaseAdmin.from('subscriptions').update({
           status,
+          quantity: subscription.quantity ?? 1,
           current_period_start: subscription.current_start ? new Date(subscription.current_start * 1000).toISOString() : null,
           current_period_end: subscription.current_end ? new Date(subscription.current_end * 1000).toISOString() : null,
           updated_at: new Date().toISOString()
