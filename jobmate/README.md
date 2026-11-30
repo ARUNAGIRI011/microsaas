@@ -8,7 +8,7 @@ India-first job-search SaaS for individual job seekers, with optional career-cen
 - Node.js + Express 5 REST API.
 - Supabase Auth for email/password and Google OAuth (Google provider must be enabled in Supabase).
 - Supabase PostgreSQL with workspace tenancy and RLS migration.
-- Private Supabase Storage bucket for resume files (bucket/policies prepared; upload UI/API is a later milestone).
+- Private Supabase Storage bucket for PDF/DOC/DOCX resume uploads (15 MB limit, file-signature validation and short-lived signed download URLs).
 - Razorpay Subscriptions API for INR recurring billing, with signature-verified and idempotent webhooks.
 - Activepieces Community Edition as a separately hosted, operator-managed workflow engine (planned integration).
 
@@ -40,8 +40,9 @@ See .env.example. VITE_ variables are browser-visible; only the Supabase publish
 - Job applications are created, listed, updated and deleted through the Node API.
 - Free plan enforces a 30-application cap per workspace/user.
 - Pro-only private PDF/DOC/DOCX upload, 15 MB cap, signed 60-second download URLs and delete.
-- ₹199/month Pro plan checkout link creation through Razorpay Subscriptions.
+- ₹199/member/month Pro plan checkout link creation through Razorpay Subscriptions; quantity is calculated from workspace membership at checkout. Seat changes are not yet reconciled automatically.
 - Razorpay webhook signature validation, event-id deduplication and subscription-state synchronization.
+- Career-centre workspace membership and invitations through Supabase Auth.
 - Plan & billing UI, basic resume checklist, keyword comparison, print-to-PDF and CSV export.
 
 ## Multi-tenant model
@@ -60,11 +61,15 @@ The current UI supports creating and switching workspaces. Member invitation, st
 - Activepieces Community Edition core (MIT): use as a separately hosted automation engine. Enterprise capabilities are commercially licensed; do not expose Enterprise-only embedded builders, multi-tenancy or governance features without a valid licence.
 - JobMate's own tenant, billing and role tables are in the Supabase migration.
 
+## CI validation
+
+The `JobMate CI` GitHub Actions workflow has passed on the current branch head (`18ff773c5586aff747810168e125cb9a0a74e8ad`): `npm install`, frontend/backend `npm run typecheck`, and `npm run build` completed successfully in GitHub Actions. This is a code-build result, not a live Supabase integration or end-to-end production test.
+
 ## Important limitations / release gates
 
 - The connected Supabase projects visible to the integration are INACTIVE. The migration has not been applied to a live database. Do not restore or incur project charges without approval.
 - Razorpay integration is not live until real/test keys, a Razorpay plan ID and webhook secret are configured. The server creates a subscription link; access is granted only after a valid lifecycle webhook.
-- Resume file upload UI/API, DOCX parsing, multiple resume versions, interview calendar, email/SMS reminders, Activepieces flows, invitations, account deletion/export, and platform admin analytics remain to be implemented.
+- DOCX/PDF content extraction, multiple resume versions, interview calendar, scheduled reminders, Activepieces flow wiring, account deletion/export and platform admin analytics remain to be implemented.
 - Rate limiting currently uses in-memory express-rate-limit. Use a distributed store (for example Redis) before running multiple API instances.
 - The API uses Supabase service-role credentials; this bypasses RLS. Every API route must continue to verify the caller and constrain every query by the authenticated user and workspace. Do not add unscoped service-role CRUD.
 - The ATS checklist is a basic document completeness/readability checklist, not an employer ATS simulator or a promise of interview selection.
