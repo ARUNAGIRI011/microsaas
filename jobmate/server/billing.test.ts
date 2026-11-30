@@ -25,7 +25,9 @@ test('maps subscription lifecycle events and does not grant access on authorisat
 
 test('does not allow an older webhook event to overwrite newer subscription state', () => {
   const current = '2026-11-30T10:00:00.000Z';
-  assert.equal(shouldApplyRazorpayEvent(current, 1796032801), true);
-  assert.equal(shouldApplyRazorpayEvent(current, 1796032799), false);
-  assert.equal(shouldApplyRazorpayEvent(null, 1796032799), true);
+  assert.equal(shouldApplyRazorpayEvent(current, 'authenticated', 1796032801, 'active'), true);
+  assert.equal(shouldApplyRazorpayEvent(current, 'active', 1796032799, 'authenticated'), false);
+  assert.equal(shouldApplyRazorpayEvent(current, 'active', 1796032800, 'authenticated'), false);
+  assert.equal(shouldApplyRazorpayEvent(current, 'authenticated', 1796032800, 'active'), true);
+  assert.equal(shouldApplyRazorpayEvent(null, null, 1796032799, 'active'), true);
 });
