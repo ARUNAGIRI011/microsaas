@@ -32,26 +32,36 @@ api.post('/bootstrap', async (req, res, next) => {
   try {
     const user = req.user!;
     const { data: membership, error: membershipError } = await supabaseAdmin.from('workspace_members')
-      .select('workspace_id, role, workspaces(id,name,slug,workspace_type)')
-      .eq('user_id', user.id).order('created_at', { ascending: true }).limit(1).maybeSingle();
+      .select('workspace_id,role').eq('user_id', user.id)
+      .order('created_at', { ascending: true }).limit(1).maybeSingle();
     if (membershipError) throw membershipError;
-    let selected = membership;
-    if (!selected) {
+
+    let workspaceData: { id: string; name: string; slug: string; workspace_type: string };
+    let role: string;
+    if (membership) {
+      const { data: existingWorkspace, error: workspaceReadError } = await supabaseAdmin.from('workspaces')
+        .select('id,name,slug,workspace_type').eq('id', membership.workspace_id).single();
+      if (workspaceReadError) throw workspaceReadError;
+      workspaceData = existingWorkspace;
+      role = membership.role;
+    } else {
       const suffix = user.id.replaceAll('-', '').slice(0, 8);
-      const { data: workspace, error: workspaceError } = await supabaseAdmin.from('workspaces')
+      const { data: newWorkspace, error: workspaceError } = await supabaseAdmin.from('workspaces')
         .insert({ name: 'My JobMate Workspace', slug: 'jobmate-' + suffix, workspace_type: 'personal', created_by: user.id })
         .select('id,name,slug,workspace_type').single();
       if (workspaceError) throw workspaceError;
-      const { data: newMembership, error: memberError } = await supabaseAdmin.from('workspace_members')
-        .insert({ workspace_id: workspace.id, user_id: user.id, role: 'owner' }).select('workspace_id,role').single();
+      const { error: memberError } = await supabaseAdmin.from('workspace_members')
+        .insert({ workspace_id: newWorkspace.id, user_id: user.id, role: 'owner' });
       if (memberError) throw memberError;
-      selected = { ...newMembership, workspaces: workspace } as typeof membership;
+      workspaceData = newWorkspace;
+      role = 'owner';
     }
+
     const { error: profileError } = await supabaseAdmin.from('profiles').upsert({
       user_id: user.id, email: user.email ?? null, updated_at: new Date().toISOString()
     }, { onConflict: 'user_id' });
     if (profileError) throw profileError;
-    res.json({ user: { id: user.id, email: user.email }, workspace: { ...selected?.workspaces, role: selected?.role }, role: selected?.role });
+    res.json({ user: { id: user.id, email: user.email }, workspace: { ...workspaceData, role }, role });
   } catch (error) { next(error); }
 });
 
