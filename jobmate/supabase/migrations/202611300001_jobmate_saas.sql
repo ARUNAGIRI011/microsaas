@@ -80,6 +80,7 @@ create table if not exists public.subscriptions (
   provider text not null check (provider in ('razorpay')),
   provider_subscription_id text not null unique,
   status text not null default 'created',
+  quantity integer not null default 1 check (quantity >= 1),
   current_period_start timestamptz,
   current_period_end timestamptz,
   cancel_at_period_end boolean not null default false,
