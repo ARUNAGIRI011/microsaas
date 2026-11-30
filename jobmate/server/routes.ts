@@ -78,6 +78,71 @@ api.post('/workspaces', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+
+api.get('/workspaces/members', requireWorkspace, async (req, res, next) => {
+  try {
+    const { data: members, error } = await supabaseAdmin.from('workspace_members')
+      .select('user_id,role,created_at').eq('workspace_id', req.workspaceId!).order('created_at');
+    if (error) throw error;
+    const ids = (members ?? []).map(member => member.user_id);
+    const { data: profiles, error: profileError } = ids.length
+      ? await supabaseAdmin.from('profiles').select('user_id,email,full_name').in('user_id', ids)
+      : { data: [], error: null };
+    if (profileError) throw profileError;
+    const profileMap = new Map((profiles ?? []).map(profile => [profile.user_id, profile]));
+    res.json({ members: (members ?? []).map(member => ({
+      userId: member.user_id, role: member.role,
+      email: profileMap.get(member.user_id)?.email ?? '',
+      fullName: profileMap.get(member.user_id)?.full_name ?? ''
+    })) });
+  } catch (error) { next(error); }
+});
+
+api.post('/workspaces/invite', requireWorkspace, requireWorkspaceAdmin, async (req, res, next) => {
+  try {
+    const body = z.object({
+      email: z.string().trim().email().max(254),
+      role: z.enum(['admin','counsellor','member']).default('member')
+    }).parse(req.body);
+    const redirectTo = process.env.SUPABASE_INVITE_REDIRECT_URL;
+    const invite = await supabaseAdmin.auth.admin.inviteUserByEmail(
+      body.email,
+      redirectTo ? { redirectTo } : undefined
+    );
+    if (invite.error) {
+      return res.status(409).json({ error: 'invite_failed', message: invite.error.message });
+    }
+    const invitedUser = invite.data.user;
+    if (!invitedUser) return res.status(502).json({ error: 'invite_user_missing' });
+    const { error: profileError } = await supabaseAdmin.from('profiles').upsert({
+      user_id: invitedUser.id, email: body.email, updated_at: new Date().toISOString()
+    }, { onConflict: 'user_id' });
+    if (profileError) throw profileError;
+    const { error: memberError } = await supabaseAdmin.from('workspace_members').insert({
+      workspace_id: req.workspaceId!, user_id: invitedUser.id, role: body.role
+    });
+    if (memberError) throw memberError;
+    res.status(201).json({ invited: true, email: body.email, role: body.role });
+  } catch (error) { next(error); }
+});
+
+api.delete('/workspaces/members/:userId', requireWorkspace, requireWorkspaceAdmin, async (req, res, next) => {
+  try {
+    if (req.params.userId === req.user!.id) {
+      return res.status(400).json({ error: 'cannot_remove_self', message: 'Workspace owners and admins cannot remove their own membership here.' });
+    }
+    const { data: member, error: readError } = await supabaseAdmin.from('workspace_members')
+      .select('role').eq('workspace_id', req.workspaceId!).eq('user_id', req.params.userId).maybeSingle();
+    if (readError) throw readError;
+    if (!member) return res.status(404).json({ error: 'workspace_member_not_found' });
+    if (member.role === 'owner') return res.status(400).json({ error: 'cannot_remove_owner' });
+    const { error } = await supabaseAdmin.from('workspace_members').delete()
+      .eq('workspace_id', req.workspaceId!).eq('user_id', req.params.userId);
+    if (error) throw error;
+    res.json({ removed: true });
+  } catch (error) { next(error); }
+});
+
 api.get('/resume', requireWorkspace, async (req, res, next) => {
   try {
     const { data, error } = await supabaseAdmin.from('resumes').select('id,title,content,storage_path,updated_at')
