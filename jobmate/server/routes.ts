@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import crypto from 'node:crypto';
+import multer from 'multer';
 import { supabaseAdmin } from './supabase.js';
 import { requireAuth, requireWorkspace, requireWorkspaceAdmin } from './middleware.js';
 
 export const api = Router();
 export const webhooks = Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 const resumeSchema = z.object({
   name: z.string().max(160).default(''), email: z.string().max(254).default(''),
   phone: z.string().max(40).default(''), city: z.string().max(120).default(''),
@@ -78,11 +80,11 @@ api.post('/workspaces', async (req, res, next) => {
 
 api.get('/resume', requireWorkspace, async (req, res, next) => {
   try {
-    const { data, error } = await supabaseAdmin.from('resumes').select('id,title,content,updated_at')
+    const { data, error } = await supabaseAdmin.from('resumes').select('id,title,content,storage_path,updated_at')
       .eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id)
       .order('updated_at', { ascending: false }).limit(1).maybeSingle();
     if (error) throw error;
-    res.json({ resume: data?.content ?? null, resumeId: data?.id ?? null, updatedAt: data?.updated_at ?? null });
+    res.json({ resume: data?.content ?? null, resumeId: data?.id ?? null, fileUploaded: Boolean(data?.storage_path), fileName: data?.storage_path?.split('/').pop() ?? null, updatedAt: data?.updated_at ?? null });
   } catch (error) { next(error); }
 });
 
@@ -94,6 +96,71 @@ api.put('/resume', requireWorkspace, async (req, res, next) => {
       .select('id,content,updated_at').single();
     if (result.error) throw result.error;
     res.json({ resume: result.data.content, resumeId: result.data.id, updatedAt: result.data.updated_at });
+  } catch (error) { next(error); }
+});
+
+
+api.post('/resume/upload', requireWorkspace, upload.single('resume'), async (req, res, next) => {
+  try {
+    const file = req.file;
+    if (!file) return res.status(400).json({ error: 'resume_file_required', message: 'Choose a PDF, DOC or DOCX file.' });
+    const allowedTypes = ['application/pdf','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
+    if (!allowedTypes.includes(file.mimetype)) return res.status(415).json({ error: 'unsupported_file_type', message: 'Only PDF, DOC and DOCX files are supported.' });
+
+    const { data: activeSubscription, error: subscriptionError } = await supabaseAdmin.from('subscriptions')
+      .select('plan_code,status').eq('workspace_id', req.workspaceId!).eq('status','active')
+      .order('updated_at', { ascending: false }).limit(1).maybeSingle();
+    if (subscriptionError) throw subscriptionError;
+    if (activeSubscription?.plan_code !== 'pro_monthly') {
+      return res.status(402).json({ error: 'pro_plan_required', message: 'Private resume file storage is a JobMate Pro feature.' });
+    }
+
+    const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100) || 'resume-file';
+    const storagePath = req.workspaceId + '/' + req.user!.id + '/' + crypto.randomUUID() + '-' + safeName;
+    const { error: storageError } = await supabaseAdmin.storage.from('jobmate-resumes')
+      .upload(storagePath, file.buffer, { contentType: file.mimetype, upsert: false });
+    if (storageError) throw storageError;
+
+    const { data: existing, error: readError } = await supabaseAdmin.from('resumes').select('id')
+      .eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id).maybeSingle();
+    if (readError) {
+      await supabaseAdmin.storage.from('jobmate-resumes').remove([storagePath]);
+      throw readError;
+    }
+    const result = existing
+      ? await supabaseAdmin.from('resumes').update({ storage_path: storagePath, updated_at: new Date().toISOString() }).eq('id', existing.id)
+      : await supabaseAdmin.from('resumes').insert({ workspace_id: req.workspaceId!, user_id: req.user!.id, title: 'My Resume', content: {}, storage_path: storagePath });
+    if (result.error) {
+      await supabaseAdmin.storage.from('jobmate-resumes').remove([storagePath]);
+      throw result.error;
+    }
+    res.status(201).json({ uploaded: true, fileName: safeName });
+  } catch (error) { next(error); }
+});
+
+api.get('/resume/file-url', requireWorkspace, async (req, res, next) => {
+  try {
+    const { data, error } = await supabaseAdmin.from('resumes').select('storage_path')
+      .eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id).maybeSingle();
+    if (error) throw error;
+    if (!data?.storage_path) return res.status(404).json({ error: 'resume_file_not_found' });
+    const { data: signed, error: signedError } = await supabaseAdmin.storage.from('jobmate-resumes').createSignedUrl(data.storage_path, 60);
+    if (signedError) throw signedError;
+    res.json({ url: signed.signedUrl, expiresIn: 60 });
+  } catch (error) { next(error); }
+});
+
+api.delete('/resume/file', requireWorkspace, async (req, res, next) => {
+  try {
+    const { data, error } = await supabaseAdmin.from('resumes').select('id,storage_path')
+      .eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id).maybeSingle();
+    if (error) throw error;
+    if (!data?.storage_path) return res.status(404).json({ error: 'resume_file_not_found' });
+    const { error: storageError } = await supabaseAdmin.storage.from('jobmate-resumes').remove([data.storage_path]);
+    if (storageError) throw storageError;
+    const { error: updateError } = await supabaseAdmin.from('resumes').update({ storage_path: null, updated_at: new Date().toISOString() }).eq('id', data.id);
+    if (updateError) throw updateError;
+    res.json({ deleted: true });
   } catch (error) { next(error); }
 });
 
