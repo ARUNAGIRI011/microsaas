@@ -123,6 +123,18 @@ alter table public.subscriptions enable row level security;
 alter table public.webhook_events enable row level security;
 alter table public.audit_events enable row level security;
 
+-- This app accesses application tables through the authenticated Node API only.
+-- Revoke direct browser table privileges; the server secret key is never shipped to the client.
+revoke all on table public.profiles from anon, authenticated;
+revoke all on table public.workspaces from anon, authenticated;
+revoke all on table public.workspace_members from anon, authenticated;
+revoke all on table public.resumes from anon, authenticated;
+revoke all on table public.job_applications from anon, authenticated;
+revoke all on table public.subscription_plans from anon, authenticated;
+revoke all on table public.subscriptions from anon, authenticated;
+revoke all on table public.webhook_events from anon, authenticated;
+revoke all on table public.audit_events from anon, authenticated;
+
 drop policy if exists "profile self select" on public.profiles;
 create policy "profile self select" on public.profiles for select to authenticated using (user_id = (select auth.uid()));
 drop policy if exists "profile self insert" on public.profiles;
