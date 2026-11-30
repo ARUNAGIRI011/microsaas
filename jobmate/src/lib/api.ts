@@ -24,3 +24,16 @@ export async function apiRequest<T>(path: string, accessToken: string, options: 
   }
   return payload as T;
 }
+
+export async function uploadFile<T>(path: string, accessToken: string, workspaceId: string, file: File): Promise<T> {
+  const form = new FormData();
+  form.append('resume', file);
+  const response = await fetch(apiBase + '/api' + path, {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + accessToken, 'x-workspace-id': workspaceId },
+    body: form
+  });
+  const payload = await response.json().catch(() => ({})) as { message?: string; error?: string };
+  if (!response.ok) throw new Error(payload.message ?? payload.error ?? 'The file upload could not be completed.');
+  return payload as T;
+}
