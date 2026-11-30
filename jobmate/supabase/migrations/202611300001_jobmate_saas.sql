@@ -70,7 +70,7 @@ create table if not exists public.subscription_plans (
 insert into public.subscription_plans (code,name,amount_paise,currency,billing_interval,features)
 values
  ('free','Free',0,'INR','none','{"resume_versions":1,"applications":30,"job_match":true,"csv_export":true,"file_upload":false}'::jsonb),
- ('pro_monthly','JobMate Pro',19900,'INR','month','{"resume_versions":10,"applications":-1,"job_match":true,"csv_export":true ,"file_upload":false,"career_insights":true}'::jsonb)
+ ('pro_monthly','JobMate Pro',19900,'INR','month','{"resume_versions":1,"applications":-1,"job_match":true,"csv_export":true,"file_upload":false}'::jsonb)
 on conflict (code) do update set name=excluded.name,amount_paise=excluded.amount_paise,billing_interval=excluded.billing_interval,features=excluded.features;
 
 create table if not exists public.subscriptions (
