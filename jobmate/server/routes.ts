@@ -105,7 +105,13 @@ api.post('/resume/upload', requireWorkspace, upload.single('resume'), async (req
     const file = req.file;
     if (!file) return res.status(400).json({ error: 'resume_file_required', message: 'Choose a PDF, DOC or DOCX file.' });
     const allowedTypes = ['application/pdf','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
-    if (!allowedTypes.includes(file.mimetype)) return res.status(415).json({ error: 'unsupported_file_type', message: 'Only PDF, DOC and DOCX files are supported.' });
+    const isPdf = file.buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+    const isLegacyDoc = file.buffer.subarray(0, 8).equals(Buffer.from([0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]));
+    const isDocx = file.buffer.subarray(0, 4).equals(Buffer.from([0x50,0x4b,0x03,0x04]));
+    const validSignature = (file.mimetype === 'application/pdf' && isPdf)
+      || (file.mimetype === 'application/msword' && isLegacyDoc)
+      || (file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' && isDocx);
+    if (!allowedTypes.includes(file.mimetype) || !validSignature) return res.status(415).json({ error: 'unsupported_file_type', message: 'File content must match a PDF, DOC or DOCX file.' });
 
     const { data: activeSubscription, error: subscriptionError } = await supabaseAdmin.from('subscriptions')
       .select('plan_code,status').eq('workspace_id', req.workspaceId!).eq('status','active')
@@ -121,7 +127,7 @@ api.post('/resume/upload', requireWorkspace, upload.single('resume'), async (req
       .upload(storagePath, file.buffer, { contentType: file.mimetype, upsert: false });
     if (storageError) throw storageError;
 
-    const { data: existing, error: readError } = await supabaseAdmin.from('resumes').select('id')
+    const { data: existing, error: readError } = await supabaseAdmin.from('resumes').select('id,storage_path')
       .eq('workspace_id', req.workspaceId!).eq('user_id', req.user!.id).maybeSingle();
     if (readError) {
       await supabaseAdmin.storage.from('jobmate-resumes').remove([storagePath]);
@@ -134,6 +140,7 @@ api.post('/resume/upload', requireWorkspace, upload.single('resume'), async (req
       await supabaseAdmin.storage.from('jobmate-resumes').remove([storagePath]);
       throw result.error;
     }
+    if (existing?.storage_path) await supabaseAdmin.storage.from('jobmate-resumes').remove([existing.storage_path]);
     res.status(201).json({ uploaded: true, fileName: safeName });
   } catch (error) { next(error); }
 });
