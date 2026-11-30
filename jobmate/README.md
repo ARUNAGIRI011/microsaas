@@ -18,7 +18,7 @@ India-first job-search SaaS for individual job seekers, with optional career-cen
 2. Configure an ACTIVE Supabase project and its URL, publishable/anon key and server-only service-role key.
 3. Apply supabase/migrations/202611300001_jobmate_saas.sql to that project after reviewing it.
 4. In Supabase Auth, configure the site URL, email confirmation and redirect URLs. Enable Google OAuth only if you have configured its provider credentials.
-5. Create a monthly ₹199 Razorpay plan in the Razorpay Dashboard and set its plan ID and API/webhook secrets in .env.
+5. Create a monthly ₹199 per-seat Razorpay plan in the Razorpay Dashboard and set its plan ID and API/webhook secrets in .env.
 6. Configure a Razorpay webhook pointing to /api/webhooks/razorpay. Subscribe to subscription lifecycle events.
 7. Install and run:
 
