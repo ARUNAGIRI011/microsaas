@@ -6,7 +6,7 @@ import { apiRequest } from './lib/api';
 import {
   Activity, ArrowUpRight, Bell, BriefcaseBusiness, CalendarDays, Check,
   ChevronDown, CircleHelp, FileCheck2, FileText, Filter, Gauge, LayoutDashboard,
-  Plus, Search, Settings2, Sparkles, Target, Trash2, Upload, X, CreditCard, LogOut
+  Plus, Search, Sparkles, Target, Trash2, Upload, X, CreditCard, LogOut
 } from 'lucide-react';
 
 type Stage = 'Saved' | 'Preparing' | 'Applied' | 'Assessment' | 'Interview' | 'Offer' | 'Rejected' | 'Withdrawn';
@@ -80,6 +80,7 @@ function JobMateWorkspace({ accessToken, workspace, onWorkspaceChange, onSignOut
 
   useEffect(() => {
     let active = true;
+    setDataReady(false);
     Promise.all([
       apiRequest<{ applications: Job[] }>('/applications', accessToken, { workspaceId: activeWorkspace.id }),
       apiRequest<{ resume: Resume | null }>('/resume', accessToken, { workspaceId: activeWorkspace.id }),
